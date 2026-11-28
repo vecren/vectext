@@ -82,9 +82,11 @@ void lines_and_codepoints() {
     ASSERT_TRUE((combining.caret(1).is_ok()));
     ASSERT_TRUE((combining.caret(2).unwrap_err() == TextError::InvalidIndex));
     ASSERT_TRUE((combining.caret(3).is_ok()));
-    ASSERT_TRUE((combining.glyphs().len() == usize(2)));
-    ASSERT_TRUE((combining.glyphs()[usize()].byte_end == 1));
-    ASSERT_TRUE((combining.glyphs()[usize(1)].byte_start == 1));
+    ASSERT_TRUE((!combining.glyphs().is_empty()));
+    for (const auto &glyph : combining.glyphs()) {
+        EXPECT_EQ(glyph.byte_start, 0u);
+        EXPECT_EQ(glyph.byte_end, 3u);
+    }
     auto wide = make_layout("alpha beta gamma delta"_str);
     auto narrow = make_layout("alpha beta gamma delta"_str, Some(Scalar(60)));
     ASSERT_TRUE((wide.lines().len() == usize(1)));
@@ -280,6 +282,75 @@ TEST(Vectext, RangeBoxesWrapAndHidden) {
     EXPECT_TRUE(service.layout({.text = ""_str}).unwrap().range_boxes({0, 0}).unwrap().is_empty());
 }
 TEST(Vectext, LinesAndCodepoints) { lines_and_codepoints(); }
+TEST(Vectext, LatinKerningAndWrappedAdvances) {
+    auto service = fixed_service();
+    const auto left = service.layout({.text = "A"_str, .size = 32}).unwrap();
+    const auto right = service.layout({.text = "V"_str, .size = 32}).unwrap();
+    const auto pair = service.layout({.text = "AV"_str, .size = 32}).unwrap();
+    ASSERT_EQ(pair.glyphs().len(), usize(2));
+    EXPECT_LT(pair.logical_bounds().width, left.logical_bounds().width + right.logical_bounds().width);
+    EXPECT_LT(pair.glyphs()[usize(1)].position.x, right.logical_bounds().width);
+    const auto wrapped = service.layout({.text = "AV"_str, .size = 32,
+        .width = Some(Scalar(pair.glyphs()[usize()].advance))}).unwrap();
+    ASSERT_EQ(wrapped.lines().len(), usize(2));
+    EXPECT_EQ(wrapped.lines()[usize()].byte_end, 1u);
+    EXPECT_TRUE(near(wrapped.lines()[usize()].logical.width, left.logical_bounds().width));
+    EXPECT_TRUE(near(wrapped.lines()[usize(1)].logical.width, right.logical_bounds().width));
+    const auto double_a = service.layout({.text = "AA"_str, .size = 32}).unwrap();
+    const auto triple_a = service.layout({.text = "AAA"_str, .size = 32,
+        .width = Some(Scalar(double_a.logical_bounds().width))}).unwrap();
+    ASSERT_EQ(triple_a.lines().len(), usize(2));
+    EXPECT_EQ(triple_a.lines()[usize()].byte_end, 2u);
+    EXPECT_TRUE(near(triple_a.lines()[usize()].logical.width, double_a.logical_bounds().width));
+    const auto single_line = service.layout({.text = "AA\u2026"_str, .size = 32}).unwrap();
+    const auto ellipsis = service.layout({.text = "AAAAAA"_str, .size = 32,
+        .width = Some(Scalar(single_line.logical_bounds().width)), .max_lines = 1,
+        .overflow = TextOverflow::Ellipsis}).unwrap();
+    ASSERT_TRUE(ellipsis.hidden_range());
+    EXPECT_EQ(ellipsis.hidden_range()->start, 2u);
+    EXPECT_TRUE(near(ellipsis.logical_bounds().width, single_line.logical_bounds().width));
+}
+
+TEST(Vectext, LatinLigaturesKeepLogicalCaretsAndClusterGeometry) {
+    auto service = fixed_service();
+    const auto layout = service.layout({.text = "fi"_str, .size = 32}).unwrap();
+    ASSERT_EQ(layout.glyphs().len(), usize(1));
+    const auto &glyph = layout.glyphs()[usize()];
+    EXPECT_EQ(glyph.byte_start, 0u);
+    EXPECT_EQ(glyph.byte_end, 2u);
+    EXPECT_TRUE(layout.fonts()[usize(glyph.font)].rasterize(glyph.glyph, 1).is_ok());
+    const auto inner = layout.caret_grapheme(1).unwrap().bounds;
+    EXPECT_GT(inner.x, 0);
+    EXPECT_LT(inner.x, layout.logical_bounds().width);
+    EXPECT_EQ(layout.hit_grapheme({inner.x, inner.y + inner.height / 2}).unwrap().byte_index, 1u);
+    const auto boxes = layout.range_boxes({1, 2}).unwrap();
+    ASSERT_EQ(boxes.len(), usize(1));
+    EXPECT_TRUE(near(boxes[usize()].bounds.width, layout.logical_bounds().width));
+    const auto spaced = service.layout({.text = "fi"_str, .size = 32, .character_spacing = 2}).unwrap();
+    EXPECT_EQ(spaced.glyphs().len(), usize(2));
+    const auto narrow = service.layout({.text = "fi"_str, .size = 32, .width = Some(Scalar(1))}).unwrap();
+    ASSERT_EQ(narrow.lines().len(), usize(1));
+    EXPECT_EQ(narrow.lines()[usize()].byte_end, 2u);
+}
+
+TEST(Vectext, LatinMarkPlacementWithinMixedText) {
+    auto service = fixed_service();
+    const auto layout = service.layout({.text = "x\u0301中AV"_str, .size = 30}).unwrap();
+    ASSERT_GE(layout.glyphs().len(), usize(4));
+    EXPECT_EQ(layout.missing_glyphs(), 0u);
+    bool positioned{};
+    for (const auto &glyph : layout.glyphs()) {
+        if (glyph.byte_start != 0) continue;
+        EXPECT_EQ(glyph.byte_end, 3u);
+        positioned |= glyph.position.y != layout.lines()[usize()].baseline || glyph.x_offset != 0;
+    }
+    EXPECT_TRUE(positioned);
+    const auto caret = layout.caret_grapheme(3).unwrap().bounds;
+    EXPECT_EQ(layout.hit_grapheme({caret.x, caret.y + caret.height / 2}).unwrap().byte_index, 3u);
+    const auto boxes = layout.range_boxes({0, 3}).unwrap();
+    ASSERT_EQ(boxes.len(), usize(1));
+    EXPECT_TRUE(near(boxes[usize()].bounds.x + boxes[usize()].bounds.width, caret.x));
+}
 TEST(Vectext, InlineObjectPreparation) {
     auto text = String::make("aé\uFFFC\uFFFC"_str);
     TextInlineObject entries[]{{{3, 6}, 12, 10, 2, {1, -14, 10, 12}}, {{6, 9}, .5, .7, .2, {0, -.7, .5, .9}, TextInlineUnit::Em}};

@@ -5,6 +5,7 @@ module;
 #include FT_COLOR_H
 #include FT_OUTLINE_H
 #include FT_MULTIPLE_MASTERS_H
+#include FT_TRUETYPE_TABLES_H
 namespace vectext_freetype_constants {
 inline constexpr auto k_FT_LOAD_NO_BITMAP = FT_LOAD_NO_BITMAP;
 inline constexpr auto k_FT_LOAD_NO_HINTING = FT_LOAD_NO_HINTING;
@@ -30,6 +31,7 @@ using ::FT_GLYPH_FORMAT_OUTLINE;
 using ::FT_Init_FreeType;
 using ::FT_Library;
 using ::FT_Load_Glyph;
+using ::FT_Load_Sfnt_Table;
 using ::FT_New_Memory_Face;
 using ::FT_Outline_Decompose;
 using ::FT_Outline_Funcs;

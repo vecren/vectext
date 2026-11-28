@@ -45,6 +45,9 @@ struct Queries final : TextQueries {
         if (best > line.start && __builtin_fabs(p.x - stops[usize(best - 1)].x) <=
                                      __builtin_fabs(p.x - stops[usize(best)].x))
             --best;
+        // A shaped cluster can have several logical offsets at the visual line end.
+        if (best > line.start && stops[usize(best)].x == stops[usize(line.end - 1)].x)
+            best = line.end - 1;
         auto affinity = TextAffinity::Downstream;
         if (best + 1 == line.end && li + usize(1) < lines.len() &&
             stops[usize(best)].byte == stops[usize(lines[li + usize(1)].start)].byte)

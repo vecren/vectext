@@ -148,6 +148,32 @@ struct Face {
     }
 
     auto glyph(Index codepoint) -> Index { return ft::FT_Get_Char_Index(face.get(), codepoint); }
+    auto font_table(Index tag) -> Result<Vec<unsigned char>, TextError> {
+        unsigned long size{};
+        if (ft::FT_Load_Sfnt_Table(face.get(), tag, 0, nullptr, &size) || !size)
+            return Ok(Vec<unsigned char>{});
+        if (size > limits.font_bytes || size > ~Index{})
+            return Err(TextError::Limit);
+        Vec<unsigned char> bytes;
+        bytes.resize(usize(size), 0);
+        if (ft::FT_Load_Sfnt_Table(face.get(), tag, 0, bytes.as_mut_slice().as_raw_ptr(), &size) ||
+            size != bytes.len().to_primitive())
+            return Err(TextError::Font);
+        return Ok(rstd::move(bytes));
+    }
+    auto current_variations() -> Result<Vec<FontVariation>, TextError> {
+        Vec<FontVariation> result;
+        if (!ft::has_variations(face.get()))
+            return Ok(rstd::move(result));
+        VariationDescription variation(library.get());
+        auto loaded = variation.resolve(face.get());
+        if (loaded.is_err()) return Err(loaded.unwrap_err());
+        auto values = rstd::move(loaded).unwrap();
+        result.reserve(values.len());
+        for (unsigned i{}; i < variation.data->num_axis; ++i)
+            result.push({Index(variation.data->axis[i].tag), values[usize(i)] / 65536.0});
+        return Ok(rstd::move(result));
+    }
     auto measure(Index glyph) -> Result<GlyphMetrics, TextError> {
         auto status = set_size(1);
         if (status.is_err())

@@ -312,6 +312,41 @@ struct Face {
         unsigned short result{};
         return dw::glyph_indices(font.get(), &cp, 1, &result) < 0 ? 0 : result;
     }
+    auto font_table(Index tag) -> Result<Vec<unsigned char>, TextError> {
+        const void *data{};
+        void *context{};
+        dw::UINT32 size{};
+        dw::BOOL exists{};
+        if (font->TryGetFontTable(__builtin_bswap32(tag), &data, &size, &context, &exists) < 0)
+            return Err(TextError::Font);
+        if (!exists) return Ok(Vec<unsigned char>{});
+        if (size > limits.font_bytes) {
+            font->ReleaseFontTable(context);
+            return Err(TextError::Limit);
+        }
+        Vec<unsigned char> bytes;
+        if (size)
+            bytes = Vec<unsigned char>::from(
+                slice<unsigned char>::from_raw_parts(static_cast<const unsigned char *>(data), usize(size)));
+        font->ReleaseFontTable(context);
+        return Ok(rstd::move(bytes));
+    }
+    auto current_variations() -> Result<Vec<FontVariation>, TextError> {
+        Vec<FontVariation> result;
+        dw::Owned<dw::IDWriteFontFace5> variable;
+        if (dw::query(font.get(), variable) < 0 || !variable->HasVariations())
+            return Ok(rstd::move(result));
+        const auto count = variable->GetFontAxisValueCount();
+        if (count > 4096) return Err(TextError::Limit);
+        Vec<dw::DWRITE_FONT_AXIS_VALUE> values;
+        values.resize(usize(count), {});
+        if (variable->GetFontAxisValues(values.as_mut_slice().as_raw_ptr(), count) < 0)
+            return Err(TextError::Font);
+        result.reserve(values.len());
+        for (auto coordinate : values)
+            result.push({__builtin_bswap32(Index(coordinate.axisTag)), coordinate.value});
+        return Ok(rstd::move(result));
+    }
     auto measure(Index index) -> Result<GlyphMetrics, TextError> {
         if (index >= font->GetGlyphCount())
             return Err(TextError::InvalidIndex);

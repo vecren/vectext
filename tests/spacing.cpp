@@ -45,24 +45,24 @@ TEST(CharacterSpacing, AdvancesQueriesAndDefaultAreConsistent) {
 
 TEST(CharacterSpacing, WrapAlignmentAndNewlinesExcludeTrailingSpacing) {
     auto service = fixed_service();
-    auto a = service.layout({.text = "A"_str}).unwrap().logical_bounds().width;
-    TextRequest request{.text = "AAA"_str, .width = Some(a * 2 + 4), .character_spacing = 4};
+    auto glyph_width = service.layout({.text = "H"_str}).unwrap().logical_bounds().width;
+    TextRequest request{.text = "HHH"_str, .width = Some(glyph_width * 2 + 4), .character_spacing = 4};
     auto wrapped = service.layout(request).unwrap();
     ASSERT_EQ(wrapped.lines().len(), usize(2));
     EXPECT_EQ(wrapped.lines()[usize()].byte_end, Index(2));
-    EXPECT_TRUE(near(wrapped.lines()[usize()].logical.width, a * 2 + 4));
-    EXPECT_TRUE(near(wrapped.lines()[usize(1)].logical.width, a));
-    request.width = Some(a);
+    EXPECT_TRUE(near(wrapped.lines()[usize()].logical.width, glyph_width * 2 + 4));
+    EXPECT_TRUE(near(wrapped.lines()[usize(1)].logical.width, glyph_width));
+    request.width = Some(glyph_width);
     auto singles = service.layout(request).unwrap();
     ASSERT_EQ(singles.lines().len(), usize(3));
-    for (const auto &line : singles.lines()) EXPECT_TRUE(near(line.logical.width, a));
-    request.text = "AA\nA\n"_str;
+    for (const auto &line : singles.lines()) EXPECT_TRUE(near(line.logical.width, glyph_width));
+    request.text = "HH\nH\n"_str;
     request.width = Some(Scalar(100));
     request.alignment = TextAlignment::Center;
     auto aligned = service.layout(request).unwrap();
     ASSERT_EQ(aligned.lines().len(), usize(3));
-    EXPECT_TRUE(near(aligned.lines()[usize()].logical.x, (100 - 2 * a - 4) / 2));
-    EXPECT_TRUE(near(aligned.lines()[usize(1)].logical.x, (100 - a) / 2));
+    EXPECT_TRUE(near(aligned.lines()[usize()].logical.x, (100 - 2 * glyph_width - 4) / 2));
+    EXPECT_TRUE(near(aligned.lines()[usize(1)].logical.x, (100 - glyph_width) / 2));
     EXPECT_EQ(aligned.lines()[usize(2)].logical.width, Scalar(0));
 }
 
@@ -100,17 +100,18 @@ TEST(CharacterSpacing, InlineObjectsAndScalarBoundariesShareTheSameAdvances) {
     ASSERT_EQ(boxes.len(), usize(1));
     EXPECT_TRUE(near(boxes[usize()].bounds.width, spaced.logical_bounds().width));
     auto combining = service.layout({.text = "e\u0301A"_str, .character_spacing = 2}).unwrap();
-    EXPECT_EQ(combining.glyphs().len(), usize(3));
+    ASSERT_EQ(combining.glyphs().len(), usize(2));
+    EXPECT_EQ(combining.glyphs()[usize()].byte_end, 3u);
     EXPECT_EQ(combining.caret(2).unwrap_err(), TextError::InvalidIndex);
     EXPECT_TRUE(combining.caret(3).is_ok());
 }
 
 TEST(CharacterSpacing, EllipsisFitsIncludingInternalSpacingAndNoTrailingGap) {
     auto service = fixed_service();
-    auto a = service.layout({.text = "A"_str}).unwrap().logical_bounds().width;
+    auto digit = service.layout({.text = "0"_str}).unwrap().logical_bounds().width;
     auto dot = service.layout({.text = "."_str}).unwrap().logical_bounds().width;
-    Scalar gap = 2, width = 2 * a + 3 * dot + 4 * gap;
-    auto layout = service.layout({.text = "AAAAAAAAAAAAAAAAAAAA"_str, .width = Some(width),
+    Scalar gap = 2, width = 2 * digit + 3 * dot + 4 * gap;
+    auto layout = service.layout({.text = "00000000000000000000"_str, .width = Some(width),
         .max_lines = 1, .overflow = TextOverflow::ThreeDots, .character_spacing = gap}).unwrap();
     EXPECT_EQ(layout.hidden_range(), Some(TextRange{2, 20}));
     ASSERT_EQ(layout.glyphs().len(), usize(5));
@@ -120,7 +121,7 @@ TEST(CharacterSpacing, EllipsisFitsIncludingInternalSpacingAndNoTrailingGap) {
     EXPECT_TRUE(layout.glyphs()[usize(4)].synthetic);
     auto boxes = layout.range_boxes({0, 20}).unwrap();
     ASSERT_EQ(boxes.len(), usize(1));
-    EXPECT_TRUE(near(boxes[usize()].bounds.width, 2 * (a + gap)));
+    EXPECT_TRUE(near(boxes[usize()].bounds.width, 2 * (digit + gap)));
 }
 
 TEST(CharacterSpacing, InvalidValuesAndNonmonotoneAdvancesAreRejected) {

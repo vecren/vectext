@@ -1,21 +1,18 @@
+module;
+#include <rstd/macro.hpp>
+
 module vectext:layout.build;
 import :font.state;
 import :font.collection;
 import :layout.queries;
+import :layout.shaping;
 import :layout;
 import :font;
 import :types;
+import liunicode;
 
 using namespace rstd::prelude;
 namespace vectext {
-struct Character {
-    Index code{}, begin{}, end{}, font{}, glyph{};
-    Index object{~Index{}};
-    Scalar advance{};
-    Scalar ascent{}, descent{};
-    Rect ink;
-    bool newline{}, tab{}, missing{}, synthetic{},soft_break{};
-};
 struct BuiltLayout {
     TextLayoutData data;
     Vec<Arc<Font>> fonts;
@@ -23,21 +20,6 @@ struct BuiltLayout {
 inline auto exceeds_width(Scalar width, Scalar limit) -> bool {
     // Layout can lose a few bits when an exact-fit width is recovered after adding padding.
     return width > limit && width - limit > __DBL_EPSILON__ * 8 * rstd::cmp::max(Scalar(1), width);
-}
-inline void unite(Rect &target, Rect other) {
-    if (other.width == 0 || other.height == 0)
-        return;
-    if (target.width == 0 || target.height == 0) {
-        target = other;
-        return;
-    }
-    auto left = target.x < other.x ? target.x : other.x;
-    auto top = target.y < other.y ? target.y : other.y;
-    auto right = target.x + target.width > other.x + other.width ? target.x + target.width
-                                                                 : other.x + other.width;
-    auto bottom = target.y + target.height > other.y + other.height ? target.y + target.height
-                                                                    : other.y + other.height;
-    target = {left, top, right - left, bottom - top};
 }
 auto validate_text(slice<u8> bytes) -> Result<empty, TextError> {
     if (rstd::str_::from_utf8(bytes).is_err())
@@ -92,7 +74,11 @@ auto validate(TextRequest request, TextLimits limits) -> Result<empty, TextError
     if (!request.inline_objects.matches(request.text) || !request.font_spans.matches(request.text) || !request.line_breaks.matches(request.text)) return Err(TextError::InvalidValue);
     return Ok(empty{});
 }
-struct PreparedText {String text;Vec<Character> characters;};
+struct PreparedText {
+    String text;
+    Vec<Character> characters;
+    TextBoundaries boundaries;
+};
 auto prepare_text(TextRequest request,TextLimits limits) -> Result<PreparedText,TextError> {
     auto input = request.bytes.is_some() ? *request.bytes : request.text->as_bytes();
     if (input.len() > usize(limits.text_bytes))
@@ -145,7 +131,7 @@ auto prepare_text(TextRequest request,TextLimits limits) -> Result<PreparedText,
             chars.push(Character{.code = cp,
                                  .begin = begin,
                                  .end = end,
-                                 .newline = cp == '\r' || cp == '\n',
+                                 .newline = liunicode::is_hard_line_break(cp),
                                  .tab = cp == '\t'});
         offset += consumed;
     }
@@ -155,9 +141,48 @@ auto prepare_text(TextRequest request,TextLimits limits) -> Result<PreparedText,
         return Err(valid.unwrap_err());
     if (request.boundaries && (!request.boundaries->present() || request.boundaries->text() != request.text))
         return Err(TextError::InvalidValue);
-    auto positions=request.line_breaks.positions();usize position{};
-    for(auto &character:chars){while(position<positions.len() && positions[position]<character.end)++position;if(position<positions.len() && positions[position]==character.end){character.soft_break=true;++position;}}
-    return Ok(PreparedText{rstd::move(normalized),rstd::move(chars)});
+    TextBoundaries boundaries;
+    if (request.boundaries) {
+        boundaries = *request.boundaries;
+    } else {
+        auto result = TextBoundaries::create(request.text);
+        if (result.is_err())
+            return Err(result.unwrap_err());
+        boundaries = rstd::move(result).unwrap();
+    }
+    auto graphemes = boundaries.graphemes();
+    usize grapheme(1);
+    for (auto &character : chars) {
+        if (grapheme < graphemes.len() && character.end == graphemes[grapheme]) {
+            character.cluster_end = true;
+            ++grapheme;
+        }
+    }
+    if (request.width && request.wrap != TextWrap::None) {
+        if (request.line_breaks.present()) {
+            auto positions = request.line_breaks.positions();
+            usize position{};
+            for (auto &character : chars) {
+                while (position < positions.len() && positions[position] < character.end)
+                    ++position;
+                character.soft_break = character.cluster_end && position < positions.len() &&
+                    positions[position] == character.end;
+            }
+        } else {
+            Vec<unsigned> points;
+            points.reserve(chars.len());
+            for (const auto &character : chars)
+                points.push(unsigned(character.code));
+            auto breaks = liunicode::line_breaks(points.as_slice());
+            if (breaks.is_err())
+                return Err(TextError::InvalidValue);
+            for (auto position : breaks.unwrap()) {
+                auto &character = chars[position - usize(1)];
+                character.soft_break = character.cluster_end;
+            }
+        }
+    }
+    return Ok(PreparedText{rstd::move(normalized), rstd::move(chars), rstd::move(boundaries)});
 }
 auto build_prepared(Collection &collection,TextRequest request,const PreparedText &text) -> Result<BuiltLayout,TextError> {
     request.text=text.text.as_str();auto chars=Vec<Character>::from(text.characters.as_slice());
@@ -176,7 +201,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
                        .queries = Box<TextQueries>::from_raw(
                            rstd::move(queries).into_raw().template cast<TextQueries>())},
         {}};
-    if (request.boundaries) result.data.boundaries = *request.boundaries;
+    result.data.boundaries = text.boundaries;
     result.data.inline_objects = request.inline_objects;
     result.data.font_spans = request.font_spans;
     result.data.character_spacing = request.character_spacing;
@@ -255,12 +280,43 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
         dot = chars[chars.len() - usize(1)];
         chars.pop();
     }
+    Index source_index{};
+    for (auto &character : chars) {
+        character.source_begin = source_index++;
+        character.source_end = source_index;
+    }
+    const auto source = rstd::move(chars);
+    auto shaped = shape_characters(source.as_slice(), request, result.fonts, tracking, collection.limits.glyphs);
+    if (shaped.is_err()) return Err(shaped.unwrap_err());
+    auto layout = rstd::move(shaped).unwrap();
+    chars = rstd::move(layout.characters);
     auto advance = [tab_width, request, tracking](const Character &c, Scalar x, bool followed = true) {
         auto value = c.tab && (request.tabs == TextTabs::Ignore || tab_width == 0) ? 0.0
                      : c.tab ? (__builtin_floor(x / tab_width) + 1) * tab_width - x
                              : c.advance;
         return followed && !c.tab && tracking != 0 ? value + tracking : value;
     };
+    auto measure = [&](slice<Character> visible, bool followed = false) {
+        Scalar width{};
+        for (usize i; i < visible.len(); ++i)
+            width += advance(visible[i], width, followed || i + usize(1) < visible.len());
+        return width;
+    };
+    auto unsafe_edge = [&](usize i) { return i < chars.len() && chars[i].reshape_before; };
+    auto reshape = [&](usize begin, usize end) {
+        const auto first = chars[begin].source_begin;
+        const auto last = chars[end - usize(1)].source_end;
+        const auto inputs = slice<Character>::from_raw_parts(source.as_slice().as_raw_ptr() + first, usize(last - first));
+        return shape_characters(inputs, request, result.fonts, tracking, collection.limits.glyphs);
+    };
+    auto trimmable = [&chars](usize index) {
+        const auto &character = chars[index];
+        return (character.code == ' ' || character.tab) && character.source_end == character.source_begin + 1 &&
+            character.cluster_end &&
+            (index == usize() || chars[index - usize(1)].cluster_end);
+    };
+    const bool wrap = request.width && request.wrap != TextWrap::None;
+    const bool trim = request.whitespace == TextWhitespace::TrimWrap;
     usize start{};
     Index byte_start{};
     Scalar y{};
@@ -269,59 +325,107 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
         usize end = start, last_break = start;
         Scalar width{};
         while (end < chars.len() && !chars[end].newline) {
-            auto next = width + advance(chars[end], width, false);
-            if (request.width.is_some() && request.wrap != TextWrap::None &&
-                exceeds_width(next, *request.width) && end > start) {
+            auto cluster = end;
+            auto next = width;
+            Scalar visible_width{};
+            do {
+                const auto &character = chars[cluster++];
+                visible_width = next + advance(character, next, false);
+                next += advance(character, next);
+            } while (!chars[cluster - usize(1)].cluster_end);
+
+            const bool trailing_space = trim && trimmable(end) && cluster < chars.len() &&
+                !chars[cluster].newline;
+            bool overflow = wrap && !trailing_space && exceeds_width(visible_width, *request.width);
+            if (overflow && (unsafe_edge(start) || unsafe_edge(cluster))) {
+                auto candidate = rstd_try(reshape(start, cluster));
+                overflow = exceeds_width(measure(candidate.characters.as_slice()), *request.width);
+            }
+            if (overflow && end > start) {
                 if (last_break > start) {
                     end = last_break;
                     break;
                 }
-                if (request.wrap == TextWrap::WordOrCharacter){
-                    result.data.emergency_wrap=true;
+                if (request.wrap == TextWrap::WordOrCharacter) {
+                    result.data.emergency_wrap = true;
                     break;
                 }
             }
-            width += advance(chars[end], width);
-            ++end;
-            if (request.line_breaks.present()?chars[end-usize(1)].soft_break:(chars[end - usize(1)].code == ' ' || chars[end - usize(1)].code == '-')) {
+            width = next;
+            end = cluster;
+            if (chars[end - usize(1)].soft_break) {
                 last_break = end;
-                if (request.width.is_some() && request.wrap != TextWrap::None &&
-                    exceeds_width(next, *request.width))
+                if (overflow)
                     break;
             }
         }
-        auto next_start = end;
-        bool clipped = request.max_lines &&
-                       result.data.lines.len() + usize(1) == usize(request.max_lines) &&
-                       end < chars.len();
-        auto visible_end = end;
-        if (request.whitespace == TextWhitespace::TrimWrap && end < chars.len() &&
-            !chars[end].newline) {
-            while (visible_end > start &&
-                   (chars[visible_end - usize(1)].code == ' ' || chars[visible_end - usize(1)].tab))
-                --visible_end;
-            while (next_start < chars.len() &&
-                   (chars[next_start].code == ' ' || chars[next_start].tab))
-                ++next_start;
-        }
-        Vec<Character> visible;
-        for (auto i = start; i < visible_end; ++i)
-            visible.push(Character(chars[i]));
-        if (clipped) {
-            if (want_dots && request.width.is_some()) {
-                Scalar used{};
-                Vec<Scalar> widths;
-                widths.push(0.0);
-                for (auto &c : visible) {
-                    used += advance(c, used);
-                    widths.push(Scalar(used));
-                }
-                while (!visible.is_empty() &&
-                       exceeds_width(used + dot_count * dot.advance + (dot_count - 1) * tracking, *request.width)) {
-                    visible.pop();
-                    used = widths[visible.len()];
-                }
+        const bool last_line = request.max_lines && result.data.lines.len() + usize(1) == usize(request.max_lines);
+        bool clipped{};
+        usize visible_end, next_start;
+        auto trim_line = [&] {
+            clipped = last_line && end < chars.len();
+            visible_end = next_start = end;
+            if (trim && end < chars.len() && !chars[end].newline) {
+                while (visible_end > start && trimmable(visible_end - usize(1))) --visible_end;
+                while (next_start < chars.len() && trimmable(next_start)) ++next_start;
             }
+        };
+        trim_line();
+        Vec<Scalar> complete_widths;
+        ShapedText reshaped;
+        bool have_reshaped{};
+        // Kerning or contextual substitution can change the measured width at an actual line edge.
+        while (visible_end > start) {
+            have_reshaped = unsafe_edge(start) || unsafe_edge(visible_end);
+            if (have_reshaped)
+                reshaped = rstd_try(reshape(start, visible_end));
+            const bool dots = clipped && want_dots;
+            if (!request.width || (!dots && (!wrap || !have_reshaped))) break;
+            Scalar actual{};
+            if (have_reshaped) {
+                actual = measure(reshaped.characters.as_slice(), dots);
+            } else {
+                if (complete_widths.is_empty()) {
+                    complete_widths.push(0.0);
+                    for (auto i = start; i < visible_end; ++i) {
+                        actual += advance(chars[i], actual);
+                        complete_widths.push(Scalar(actual));
+                    }
+                }
+                actual = complete_widths[visible_end - start];
+            }
+            if (dots)
+                actual += dot_count * dot.advance + (dot_count - 1) * tracking;
+            if (!exceeds_width(actual, *request.width)) break;
+            auto earlier = visible_end;
+            while (earlier > start) {
+                --earlier;
+                if ((earlier == start || chars[earlier - usize(1)].cluster_end) &&
+                    (dots || (earlier > start && chars[earlier - usize(1)].soft_break)))
+                    break;
+            }
+            if (earlier == start && !dots) {
+                if (request.wrap != TextWrap::WordOrCharacter) break;
+                earlier = visible_end - usize(1);
+                while (earlier > start && !chars[earlier - usize(1)].cluster_end) --earlier;
+                if (earlier == start) break;
+                result.data.emergency_wrap = true;
+            }
+            if (dots) {
+                visible_end = earlier;
+            } else {
+                end = earlier;
+                trim_line();
+            }
+            have_reshaped = false;
+        }
+        const auto &placed = have_reshaped ? reshaped.glyphs : layout.glyphs;
+        Vec<Character> visible;
+        if (have_reshaped)
+            visible = rstd::move(reshaped.characters);
+        else
+            for (auto i = start; i < visible_end; ++i) visible.push(Character(chars[i]));
+        if (clipped) {
             auto cut = visible.is_empty() ? byte_start : visible[visible.len() - usize(1)].end;
             result.data.hidden =
                 Some(TextRange{cut, static_cast<Index>(request.text->len().to_primitive())});
@@ -404,8 +508,19 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             auto ink = c.ink;
             ink.x += x + position;
             ink.y += line.baseline;
+            const auto glyph_start = Index(result.data.glyphs.len().to_primitive());
             if (c.object != ~Index{}) {
                 result.data.inline_boxes.push(TextInlineBox{c.object, line_index, {x + position, y, delta, height}, ink});
+            } else if (c.glyph_begin < c.glyph_end) {
+                Scalar pen = x + position;
+                for (auto j = c.glyph_begin; j < c.glyph_end; ++j) {
+                    const auto &glyph = placed[usize(j)];
+                    const auto gap = j + 1 == c.glyph_end ? delta - c.advance : 0;
+                    result.data.glyphs.push(TextGlyph{c.font, glyph.glyph, c.begin, c.end, line_index,
+                        {pen + glyph.offset.x, line.baseline + glyph.offset.y}, glyph.advance + gap,
+                        request.size != 0 && c.code != ' ', false, false, glyph.offset.x});
+                    pen += glyph.advance;
+                }
             } else {
                 result.data.glyphs.push(TextGlyph{c.font,
                                               c.glyph,
@@ -421,6 +536,18 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             if (c.missing)
                 ++result.data.missing_glyphs;
             unite(line.ink, ink);
+            if (c.glyph_begin < c.glyph_end && c.source_end > c.source_begin + 1) {
+                Index graphemes{};
+                for (auto j = c.source_begin; j < c.source_end; ++j)
+                    graphemes += source[usize(j)].cluster_end;
+                Index passed{};
+                for (auto j = c.source_begin; j + 1 < c.source_end; ++j) {
+                    const auto &scalar = source[usize(j)];
+                    const auto part = passed + 1;
+                    query->stops.push(Stop{scalar.end, x + position + delta * part / graphemes});
+                    passed += scalar.cluster_end;
+                }
+            }
             position += delta;
             query->stops.push(Stop{c.end, x + position});
             if (c.object != ~Index{}) continue;
@@ -434,13 +561,15 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
                 run.glyph_end = glyph_end;
             } else
                 result.data.runs.push(
-                    TextRun{c.font, c.begin, c.end, glyph_end - 1, glyph_end, line_index});
+                    TextRun{c.font, c.begin, c.end, glyph_start, glyph_end, line_index});
         }
+        if (result.data.glyphs.len() > usize(collection.limits.glyphs))
+            return Err(TextError::Limit);
         line.glyph_end = static_cast<Index>(result.data.glyphs.len().to_primitive());
         if (!clipped)
             for (auto i = visible_end; i < next_start; ++i)
                 query->stops.push(Stop{chars[i].end, x + width});
-        if (!clipped && end < chars.len() && chars[end].newline &&
+        if (!clipped && end < chars.len() && chars[end].code == '\r' &&
             chars[end].end - chars[end].begin == 2)
             query->stops.push(Stop{chars[end].begin + 1, x + width});
         auto bottom = y + height;

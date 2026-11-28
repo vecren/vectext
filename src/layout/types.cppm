@@ -381,6 +381,7 @@ struct TextGlyph {
     Point position;
     Scalar advance{};
     bool drawable{true}, missing{}, synthetic{};
+    Scalar x_offset{}; // Shift from the logical pen to the positioned glyph.
 };
 struct TextLine {
     Index byte_start{}, byte_end{}, glyph_start{}, glyph_end{};
@@ -492,7 +493,7 @@ class TextLayout {
                                  : glyph.byte_start >= glyph.byte_end) ||
                 glyph.byte_end > bytes || !text->is_char_boundary(usize(glyph.byte_start)) ||
                 !text->is_char_boundary(usize(glyph.byte_end)) || !finite(glyph.position.x) ||
-                !finite(glyph.position.y) || !finite(glyph.advance))
+                !finite(glyph.position.y) || !finite(glyph.advance) || !finite(glyph.x_offset))
                 return Err(TextError::InvalidValue);
             if (glyph.synthetic &&
                 (data.hidden.is_none() || glyph.byte_start != data.hidden->start))
@@ -619,8 +620,9 @@ class TextLayout {
             for (Index i = line.glyph_start; i < line.glyph_end; ++i) {
                 const auto &glyph = glyphs()[usize(i)];
                 if (glyph.synthetic || glyph.byte_start >= range.end || glyph.byte_end <= range.start) continue;
-                auto end = glyph.position.x + glyph.advance;
-                auto left = rstd::cmp::min(glyph.position.x, end), right = rstd::cmp::max(glyph.position.x, end);
+                auto start = glyph.position.x - glyph.x_offset;
+                auto end = start + glyph.advance;
+                auto left = rstd::cmp::min(start, end), right = rstd::cmp::max(start, end);
                 Rect bounds{left, line.logical.y, right - left, line.logical.height};
                 if (!bounds.valid()) return Err(TextError::Layout);
                 if (bounds.width > 0 && bounds.height > 0) intervals.push(rstd::move(bounds));

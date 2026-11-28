@@ -200,6 +200,39 @@ struct Face {
         ct::CTFontGetGlyphsForCharacters(font.get(), chars, glyphs, count);
         return glyphs[0];
     }
+    auto font_table(Index tag) -> Result<Vec<unsigned char>, TextError> {
+        Owned<cf::CFDataRef> data(ct::CTFontCopyTable(font.get(), tag, ct::kCTFontTableOptionNoOptions));
+        if (!data) return Ok(Vec<unsigned char>{});
+        const auto size = static_cast<Serial>(cf::CFDataGetLength(data.get()));
+        if (!size) return Ok(Vec<unsigned char>{});
+        if (size > limits.font_bytes || size > ~Index{}) return Err(TextError::Limit);
+        return Ok(Vec<unsigned char>::from(
+            slice<unsigned char>::from_raw_parts(cf::CFDataGetBytePtr(data.get()), usize(size))));
+    }
+    auto current_variations() -> Result<Vec<FontVariation>, TextError> {
+        Vec<FontVariation> result;
+        Owned<cf::CFDictionaryRef> coordinates(ct::CTFontCopyVariation(font.get()));
+        if (!coordinates) return Ok(rstd::move(result));
+        const auto count = cf::CFDictionaryGetCount(coordinates.get());
+        if (!count) return Ok(rstd::move(result));
+        if (count > 4096) return Err(TextError::Limit);
+        Vec<const void *> keys, values;
+        keys.resize(usize(count), nullptr);
+        values.resize(usize(count), nullptr);
+        cf::CFDictionaryGetKeysAndValues(coordinates.get(), keys.as_mut_slice().as_raw_ptr(),
+                                          values.as_mut_slice().as_raw_ptr());
+        result.reserve(usize(count));
+        for (usize i{}; i < usize(count); ++i) {
+            rstd::int64_t tag{};
+            Scalar value{};
+            if (!cf::CFNumberGetValue(static_cast<cf::CFNumberRef>(keys[i]), cf::kCFNumberSInt64Type, &tag) ||
+                !cf::CFNumberGetValue(static_cast<cf::CFNumberRef>(values[i]), cf::kCFNumberDoubleType, &value) ||
+                tag < 0 || tag > ~Index{} || !finite(value))
+                return Err(TextError::Font);
+            result.push({Index(tag), value});
+        }
+        return Ok(rstd::move(result));
+    }
     auto measure(Index index) -> Result<GlyphMetrics, TextError> {
         if (index >= ct::CTFontGetGlyphCount(font.get()))
             return Err(TextError::InvalidIndex);
