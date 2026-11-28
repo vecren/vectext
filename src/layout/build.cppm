@@ -20,6 +20,10 @@ struct BuiltLayout {
     TextLayoutData data;
     Vec<Arc<Font>> fonts;
 };
+inline auto exceeds_width(Scalar width, Scalar limit) -> bool {
+    // Layout can lose a few bits when an exact-fit width is recovered after adding padding.
+    return width > limit && width - limit > __DBL_EPSILON__ * 8 * rstd::cmp::max(Scalar(1), width);
+}
 inline void unite(Rect &target, Rect other) {
     if (other.width == 0 || other.height == 0)
         return;
@@ -267,7 +271,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
         while (end < chars.len() && !chars[end].newline) {
             auto next = width + advance(chars[end], width, false);
             if (request.width.is_some() && request.wrap != TextWrap::None &&
-                next > *request.width && end > start) {
+                exceeds_width(next, *request.width) && end > start) {
                 if (last_break > start) {
                     end = last_break;
                     break;
@@ -282,7 +286,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             if (request.line_breaks.present()?chars[end-usize(1)].soft_break:(chars[end - usize(1)].code == ' ' || chars[end - usize(1)].code == '-')) {
                 last_break = end;
                 if (request.width.is_some() && request.wrap != TextWrap::None &&
-                    next > *request.width)
+                    exceeds_width(next, *request.width))
                     break;
             }
         }
@@ -312,7 +316,8 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
                     used += advance(c, used);
                     widths.push(Scalar(used));
                 }
-                while (!visible.is_empty() && used + dot_count * dot.advance + (dot_count - 1) * tracking > *request.width) {
+                while (!visible.is_empty() &&
+                       exceeds_width(used + dot_count * dot.advance + (dot_count - 1) * tracking, *request.width)) {
                     visible.pop();
                     used = widths[visible.len()];
                 }
@@ -512,7 +517,9 @@ auto build_layout(Collection &collection,TextRequest request) -> Result<BuiltLay
         if(value.data.hidden.is_some())return false;
         if(request.line_breaks.present() && value.data.emergency_wrap)return false;
         if(request.height.is_some() && value.data.logical.height>*request.height)return false;
-        if(request.width.is_some())for(const auto &line:value.data.lines)if(line.logical.width>*request.width)return false;
+        if (request.width)
+            for (const auto &line : value.data.lines)
+                if (exceeds_width(line.logical.width, *request.width)) return false;
         return true;
     };
     request.size=range.maximum;auto maximum=build_prepared(collection,request,*prepared);if(maximum.is_err())return Err(maximum.unwrap_err());
