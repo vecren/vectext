@@ -69,11 +69,12 @@ struct Font {
     Serial id{new_identity()}, revision{};
     TextLimits limits;
     Vec<FontVariation> variations;
+    GlyphRasterOptions raster_defaults;
     rstd::sync::Mutex<empty> mutex;
     Font(Arc<Source> source, Scalar size, Serial revision, TextLimits limits, bool embolden,
-         Vec<FontVariation> variations)
+         Vec<FontVariation> variations, GlyphRasterOptions raster_defaults)
         : source(rstd::move(source)), size(size), embolden(embolden), revision(revision),
-          limits(limits), variations(rstd::move(variations)) {}
+          limits(limits), variations(rstd::move(variations)), raster_defaults(raster_defaults) {}
     auto initialize() -> Result<empty, TextError> {
         auto result = platform::initialize(native, source->data, size == 0 ? Scalar(1) : size, limits,
                                            variations.as_slice());
@@ -125,13 +126,24 @@ struct Font {
         auto guard = mutex.lock().unwrap();
         return native.outline(glyph);
     }
-    auto rasterize(Index glyph, Scalar scale) -> Result<GlyphBitmap, TextError> {
+    auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options = {}) -> Result<GlyphBitmap, TextError> {
         if (size == 0) return Ok(GlyphBitmap{0, 0, {}, scale, {}});
         auto guard = mutex.lock().unwrap();
-        auto value=native.rasterize(glyph,scale);
+        auto value = rasterize_native(glyph, scale, options);
         if (value.is_err() || !embolden) return value;
         return embolden_bitmap(rstd::move(value).unwrap(),size/24,limits);
     }
+#if __is_target_os(linux) && !__is_target_environment(android)
+    static constexpr bool supports_raster_options = true;
+    auto rasterize_native(Index glyph, Scalar scale, GlyphRasterOptions options) -> Result<GlyphBitmap, TextError> {
+        return native.rasterize(glyph, scale, options);
+    }
+#else
+    static constexpr bool supports_raster_options = false;
+    auto rasterize_native(Index glyph, Scalar scale, GlyphRasterOptions) -> Result<GlyphBitmap, TextError> {
+        return native.rasterize(glyph, scale);
+    }
+#endif
 };
 struct Collection {
     Serial id{new_identity()};
@@ -180,7 +192,7 @@ struct Collection {
         return None();
     }
     auto font(Arc<Source> source, Scalar size, bool embolden = false,
-              slice<FontVariation> requested = {}) -> Result<Arc<Font>, TextError> {
+              slice<FontVariation> requested = {}, GlyphRasterOptions raster_defaults = {}) -> Result<Arc<Font>, TextError> {
         auto normalized = source->coordinates(requested);
         if (normalized.is_err()) return Err(normalized.unwrap_err());
         auto variations = rstd::move(normalized).unwrap();
@@ -194,6 +206,7 @@ struct Collection {
             ++alive;
             if (instance->revision == counters.revision && instance->size == size && instance->embolden == embolden &&
                 Arc<Source>::ptr_eq(instance->source, source) &&
+                instance->raster_defaults == raster_defaults &&
                 instance->variations.as_slice() == variations.as_slice()) {
                 ++counters.font_hits;
                 return Ok(rstd::move(instance));
@@ -210,7 +223,7 @@ struct Collection {
                 return Err(TextError::Limit);
         }
         auto result = Arc<Font>::make(rstd::move(source), size, counters.revision, limits, embolden,
-                                      rstd::move(variations));
+                                     rstd::move(variations), raster_defaults);
         auto status = result->initialize();
         if (status.is_err())
             return Err(status.unwrap_err());
@@ -225,5 +238,8 @@ struct Candidate {
     Option<Arc<Font>> font;
     Option<Arc<Source>> source;
     Scalar scale{1};
+#if __is_target_os(linux) && !__is_target_environment(android)
+    Arc<platform::Pattern> render_request;
+#endif
 };
 } // namespace vectext

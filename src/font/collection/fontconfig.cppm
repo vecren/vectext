@@ -53,7 +53,17 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
                                          nullptr, &status));
     if (!sorted || !sorted->nfont)
         return Err(TextError::Font);
+#if __is_target_os(linux) && !__is_target_environment(android)
+    const auto render_request = Arc<fc::Pattern>::make(rstd::move(pattern));
+#endif
     Vec<Candidate> output;
+    auto add_candidate = [&](fc::Pattern match, Option<Arc<Source>> source) {
+        output.push(Candidate{.pattern = rstd::move(match), .source = rstd::move(source),
+#if __is_target_os(linux) && !__is_target_environment(android)
+                              .render_request = render_request.clone(),
+#endif
+        });
+    };
     if (request.source.is_some()) {
         if (request.source->collection != c.id)
             return Err(TextError::InvalidValue);
@@ -63,7 +73,7 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
             fc::Pattern copy(fc::FcPatternDuplicate(source->data.pattern.get()));
             if (!copy)
                 return Err(TextError::Font);
-            output.push(Candidate{rstd::move(copy), {}, Some(source.clone())});
+            add_candidate(rstd::move(copy), Some(source.clone()));
             break;
         }
         if (output.is_empty())
@@ -82,10 +92,30 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
             if (request.source.is_some() && (*source)->id == request.source->source)
                 continue;
         }
-        output.push(Candidate{rstd::move(copy), {}, rstd::move(source)});
+        add_candidate(rstd::move(copy), rstd::move(source));
     }
     return Ok(rstd::move(output));
 }
+#if __is_target_os(linux) && !__is_target_environment(android)
+auto matched_raster_options(Collection &collection, const Candidate &candidate)
+    -> Result<GlyphRasterOptions, TextError> {
+    fc::Pattern rendered(fc::FcFontRenderPrepare(collection.config.get(), candidate.render_request->get(),
+                                                 candidate.pattern.get()));
+    if (!rendered)
+        return Err(TextError::Font);
+    int hint_style = fc::FC_HINT_FULL;
+    fc::FcPatternGetInteger(rendered.get(), fc::FC_HINT_STYLE, 0, &hint_style);
+    auto hinting = GlyphHinting::Full;
+    switch (hint_style) {
+    case fc::FC_HINT_NONE: hinting = GlyphHinting::None; break;
+    case fc::FC_HINT_SLIGHT: hinting = GlyphHinting::Light; break;
+    case fc::FC_HINT_MEDIUM: hinting = GlyphHinting::Medium; break;
+    }
+    fc::FcBool autohint{};
+    fc::FcPatternGetBool(rendered.get(), fc::FC_AUTOHINT, 0, &autohint);
+    return Ok(GlyphRasterOptions{.hinting = hinting, .autohint = autohint != fc::FcFalse});
+}
+#endif
 auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold = false,
                     slice<FontVariation> variations = {}) -> Result<Arc<Font>, TextError> {
     if (candidate.font.is_some())
@@ -134,8 +164,16 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold 
             source = Some(rstd::move(loaded).unwrap());
         }
     }
-    auto loaded = c.font(source->clone(), size,bold && !platform::source_bold((*source)->data),
-                         variations);
+#if __is_target_os(linux) && !__is_target_environment(android)
+    auto matched_options = matched_raster_options(c, candidate);
+    if (matched_options.is_err())
+        return Err(matched_options.unwrap_err());
+    const auto raster_defaults = matched_options.unwrap();
+#else
+    const GlyphRasterOptions raster_defaults;
+#endif
+    auto loaded = c.font(source->clone(), size, bold && !platform::source_bold((*source)->data),
+                         variations, raster_defaults);
     if (loaded.is_err())
         return Err(loaded.unwrap_err());
     candidate.font = Some(rstd::move(loaded).unwrap());

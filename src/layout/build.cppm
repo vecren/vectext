@@ -42,6 +42,7 @@ auto validate(TextRequest request, TextLimits limits) -> Result<empty, TextError
     format.line_advance = request.line_advance;
     format.line_height = request.line_height;
     format.line_height_alignment = request.line_height_alignment;
+    format.hinting = request.hinting;
     if (request.overflow < TextOverflow::Clip || request.overflow > TextOverflow::Ellipsis ||
         request.tabs < TextTabs::Stops || request.tabs > TextTabs::Ignore ||
         request.whitespace < TextWhitespace::Preserve ||
@@ -209,6 +210,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
     result.data.resolved_spacing = Some(Scalar(tracking));
     result.data.line_height = request.line_height;
     result.data.line_height_alignment = request.line_height_alignment;
+    result.data.hinting = request.hinting;
     result.data.line_breaks=request.line_breaks;
     result.data.revision = collection.counters.revision;
     result.data.font_size=Some(Scalar(request.size));

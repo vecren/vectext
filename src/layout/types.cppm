@@ -237,6 +237,10 @@ class TextLineBreaks {
 enum class TextLineMetrics { AllFonts, PrimaryFont };
 enum class TextLineAdvance { LineBox, FontHeight };
 enum class TextLineHeightAlignment { Top, Center, Bottom };
+enum class GlyphHinting { None, Light, Default, Medium, Full };
+inline constexpr auto valid_hinting(GlyphHinting value) -> bool {
+    return value >= GlyphHinting::None && value <= GlyphHinting::Full;
+}
 struct TextRequest {
     ref<str> text{""_str}, family{"sans"_str}, language{"und"_str};
     Scalar size{16};
@@ -269,6 +273,7 @@ struct TextRequest {
     // A per-line minimum in logical pixels. Explicit heights use the resolved line box as the advance.
     Option<Scalar> line_height;
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
+    GlyphHinting hinting{GlyphHinting::Default};
 };
 struct TextFormat {
     ref<str> family{"sans"_str}, language{"und"_str};
@@ -290,6 +295,7 @@ struct TextFormat {
     TextLineAdvance line_advance{TextLineAdvance::LineBox};
     Option<Scalar> line_height;
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
+    GlyphHinting hinting{GlyphHinting::Default};
     auto valid() const -> bool {
         return finite(size) && size >= 0 && finite(line_spacing) && line_spacing >= 0 &&
                finite(character_spacing) && spacing.valid() &&
@@ -301,6 +307,7 @@ struct TextFormat {
                (line_height.is_none() || (finite(*line_height) && *line_height >= 0)) &&
                (line_height_alignment >= TextLineHeightAlignment::Top &&
                 line_height_alignment <= TextLineHeightAlignment::Bottom) &&
+               valid_hinting(hinting) &&
                (overflow >= TextOverflow::Clip && overflow <= TextOverflow::Ellipsis) &&
                (auto_size.is_none() || auto_size->valid()) &&
                (alignment >= TextAlignment::Natural && alignment <= TextAlignment::Center) &&
@@ -309,6 +316,21 @@ struct TextFormat {
                (wrap == TextWrap::None || wrap == TextWrap::Word ||
                 wrap == TextWrap::WordOrCharacter);
     }
+};
+struct GlyphRasterOptions {
+    GlyphHinting hinting{GlyphHinting::None};
+    // Quarter-pixel horizontal phase, applied to coverage relative to the integer origin.
+    unsigned x_phase{};
+    bool autohint{};
+
+    auto supports_x_phase() const -> bool {
+        return hinting == GlyphHinting::None || hinting == GlyphHinting::Light;
+    }
+    auto valid() const -> bool {
+        return valid_hinting(hinting) && hinting != GlyphHinting::Default && x_phase < 4 &&
+               (x_phase == 0 || supports_x_phase());
+    }
+    auto operator==(const GlyphRasterOptions &) const -> bool = default;
 };
 struct GlyphBitmap {
     Index width{}, height{};
@@ -328,7 +350,15 @@ struct FontRasterizer {
     virtual ~FontRasterizer() = default;
     // Concurrent rasterization is opt-in for custom implementations.
     virtual auto concurrent_rasterization() const -> bool { return false; }
+    virtual auto supports_raster_options() const -> bool { return false; }
+    virtual auto native_raster_options(GlyphHinting preference, Scalar) const -> GlyphRasterOptions {
+        return {preference == GlyphHinting::Default ? GlyphHinting::Light : preference};
+    }
     virtual auto rasterize(Index glyph, Scalar scale) const -> Result<GlyphBitmap, TextError> = 0;
+    virtual auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options) const -> Result<GlyphBitmap, TextError> {
+        if (options != GlyphRasterOptions{}) return Err(TextError::Unsupported);
+        return rasterize(glyph, scale);
+    }
     virtual auto outline(Index) const -> Result<GlyphOutline, TextError> { return Err(TextError::Unsupported); }
 };
 class SystemTextService;
@@ -359,14 +389,18 @@ class FontInstance {
     FontInstance(FontInstance &&) = default;
     auto operator=(FontInstance &&) -> FontInstance & = default;
     auto concurrent_rasterization() const -> bool { return data_->rasterizer->concurrent_rasterization(); }
+    auto supports_raster_options() const -> bool { return data_->rasterizer->supports_raster_options(); }
+    auto native_raster_options(GlyphHinting preference, Scalar device_scale) const -> GlyphRasterOptions {
+        return data_->rasterizer->native_raster_options(preference, device_scale);
+    }
     auto id() const -> Serial { return data_->id; }
     auto name() const -> ref<str> { return data_->name.as_str(); }
     // Coordinates are relative to the glyph baseline at the layout size, with Y pointing down.
     auto outline(Index glyph) const -> Result<GlyphOutline, TextError> { return data_->rasterizer->outline(glyph); }
-    auto rasterize(Index glyph, Scalar scale) const -> Result<GlyphBitmap, TextError> {
-        if (!finite(scale) || scale <= 0 || scale > 64)
+    auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options = {}) const -> Result<GlyphBitmap, TextError> {
+        if (!finite(scale) || scale <= 0 || scale > 64 || !options.valid())
             return Err(TextError::InvalidValue);
-        auto result = data_->rasterizer->rasterize(glyph, scale);
+        auto result = data_->rasterizer->rasterize(glyph, scale, options);
         if (result.is_err())
             return Err(result.unwrap_err());
         auto bitmap = rstd::move(result).unwrap();
@@ -442,6 +476,7 @@ struct TextLayoutData {
     bool emergency_wrap{};
     Option<Scalar> line_height;
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
+    GlyphHinting hinting{GlyphHinting::Default};
 };
 class TextLayout {
     struct Data {
@@ -478,6 +513,7 @@ class TextLayout {
             (data.line_height.is_some() && (!finite(*data.line_height) || *data.line_height < 0)) ||
             data.line_height_alignment < TextLineHeightAlignment::Top ||
             data.line_height_alignment > TextLineHeightAlignment::Bottom ||
+            !valid_hinting(data.hinting) ||
             data.lines.is_empty())
             return Err(TextError::InvalidValue);
         auto text = data.text.as_str();
@@ -593,6 +629,7 @@ class TextLayout {
     auto line_height_alignment() const -> TextLineHeightAlignment {
         return data_->value.line_height_alignment;
     }
+    auto hinting() const -> GlyphHinting { return data_->value.hinting; }
     auto lines() const -> slice<TextLine> { return data_->value.lines.as_slice(); }
     auto boundaries() const -> const TextBoundaries & { return data_->value.boundaries; }
     auto inline_objects() const -> const TextInlineObjects & { return data_->value.inline_objects; }

@@ -5,9 +5,15 @@ module;
 namespace vectext_fontconfig_constants {
 inline constexpr auto k_FcFalse = FcFalse;
 inline constexpr auto k_FcTrue = FcTrue;
+inline constexpr auto k_FC_AUTOHINT = FC_AUTOHINT;
 inline constexpr auto k_FC_CHARSET = FC_CHARSET;
 inline constexpr auto k_FC_FAMILY = FC_FAMILY;
 inline constexpr auto k_FC_FILE = FC_FILE;
+inline constexpr auto k_FC_HINT_FULL = FC_HINT_FULL;
+inline constexpr auto k_FC_HINT_MEDIUM = FC_HINT_MEDIUM;
+inline constexpr auto k_FC_HINT_NONE = FC_HINT_NONE;
+inline constexpr auto k_FC_HINT_SLIGHT = FC_HINT_SLIGHT;
+inline constexpr auto k_FC_HINT_STYLE = FC_HINT_STYLE;
 inline constexpr auto k_FC_INDEX = FC_INDEX;
 inline constexpr auto k_FC_LANG = FC_LANG;
 inline constexpr auto k_FC_PIXEL_SIZE = FC_PIXEL_SIZE;
@@ -19,9 +25,15 @@ inline constexpr auto k_FC_WEIGHT = FC_WEIGHT;
 inline constexpr auto k_FC_WEIGHT_BOLD = FC_WEIGHT_BOLD;
 inline constexpr auto k_FC_WEIGHT_REGULAR = FC_WEIGHT_REGULAR;
 } // namespace vectext_fontconfig_constants
+#undef FC_AUTOHINT
 #undef FC_CHARSET
 #undef FC_FAMILY
 #undef FC_FILE
+#undef FC_HINT_FULL
+#undef FC_HINT_MEDIUM
+#undef FC_HINT_NONE
+#undef FC_HINT_SLIGHT
+#undef FC_HINT_STYLE
 #undef FC_INDEX
 #undef FC_LANG
 #undef FC_PIXEL_SIZE
@@ -52,6 +64,7 @@ using ::FcConfigParseAndLoad;
 using ::FcConfigSubstitute;
 using ::FcDefaultSubstitute;
 inline constexpr auto FcFalse = vectext_fontconfig_constants::k_FcFalse;
+using ::FcFontRenderPrepare;
 using ::FcFontSet;
 using ::FcFontSetAdd;
 using ::FcFontSetCreate;
@@ -77,9 +90,15 @@ using ::FcResultMatch;
 using ::FcSetApplication;
 using ::FcSetSystem;
 inline constexpr auto FcTrue = vectext_fontconfig_constants::k_FcTrue;
+inline constexpr auto FC_AUTOHINT = vectext_fontconfig_constants::k_FC_AUTOHINT;
 inline constexpr auto FC_CHARSET = vectext_fontconfig_constants::k_FC_CHARSET;
 inline constexpr auto FC_FAMILY = vectext_fontconfig_constants::k_FC_FAMILY;
 inline constexpr auto FC_FILE = vectext_fontconfig_constants::k_FC_FILE;
+inline constexpr auto FC_HINT_FULL = vectext_fontconfig_constants::k_FC_HINT_FULL;
+inline constexpr auto FC_HINT_MEDIUM = vectext_fontconfig_constants::k_FC_HINT_MEDIUM;
+inline constexpr auto FC_HINT_NONE = vectext_fontconfig_constants::k_FC_HINT_NONE;
+inline constexpr auto FC_HINT_SLIGHT = vectext_fontconfig_constants::k_FC_HINT_SLIGHT;
+inline constexpr auto FC_HINT_STYLE = vectext_fontconfig_constants::k_FC_HINT_STYLE;
 inline constexpr auto FC_INDEX = vectext_fontconfig_constants::k_FC_INDEX;
 inline constexpr auto FC_LANG = vectext_fontconfig_constants::k_FC_LANG;
 inline constexpr auto FC_PIXEL_SIZE = vectext_fontconfig_constants::k_FC_PIXEL_SIZE;

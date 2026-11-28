@@ -8,6 +8,126 @@ using namespace vectext::tests;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
+TEST(VectextPlatform, OriginalRasterizerStillSupportsDefaultRequests) {
+    struct LegacyRasterizer final : FontRasterizer {
+        auto rasterize(Index glyph, Scalar scale) const -> Result<GlyphBitmap, TextError> override {
+            if (glyph != 1) return Err(TextError::InvalidIndex);
+            return Ok(GlyphBitmap{0, 0, {}, scale, {}});
+        }
+    };
+    auto rasterizer = Box<LegacyRasterizer>::make();
+    FontInstance font(String::make("Test rasterizer"_str),
+                      Box<FontRasterizer>::from_raw(rstd::move(rasterizer).into_raw().cast<FontRasterizer>()));
+    EXPECT_FALSE(font.supports_raster_options());
+    EXPECT_EQ(font.rasterize(1, 2).unwrap().scale, 2.);
+    EXPECT_EQ(font.rasterize(2, 1, {}).unwrap_err(), TextError::InvalidIndex);
+    EXPECT_EQ(font.rasterize(1, 1, {.x_phase = 1}).unwrap_err(), TextError::Unsupported);
+    EXPECT_EQ(font.rasterize(1, 1, {.x_phase = 4}).unwrap_err(), TextError::InvalidValue);
+}
+
+#if __is_target_os(linux) && !__is_target_environment(android)
+TEST(VectextFreeType, NativeHintingUsesFontconfigAndWindowScale) {
+    SystemTextService service(isolated_collection());
+    TextRequest request{.text = "Hj\nHj"_str, .family = "DejaVu Sans"_str, .language = "en"_str, .size = 14};
+    const auto layout = service.layout(request).unwrap();
+    const auto glyph = layout.glyphs()[usize()];
+    const auto &font = layout.fonts()[usize(glyph.font)];
+    ASSERT_TRUE(font.supports_raster_options());
+    EXPECT_EQ(layout.hinting(), GlyphHinting::Default);
+    auto system = font.native_raster_options(layout.hinting(), 1);
+    EXPECT_EQ(system.hinting, GlyphHinting::Medium);
+    EXPECT_TRUE(system.autohint);
+    EXPECT_FALSE(system.supports_x_phase());
+    EXPECT_TRUE(font.rasterize(glyph.glyph, 1, system).is_ok());
+    EXPECT_EQ(font.native_raster_options(layout.hinting(), 1.25), (GlyphRasterOptions{}));
+    EXPECT_EQ(font.native_raster_options(layout.hinting(), 2), (GlyphRasterOptions{}));
+    EXPECT_EQ(font.native_raster_options(GlyphHinting::None, 1), (GlyphRasterOptions{}));
+
+    request.hinting = TextFormatBuilder{}.hinting(GlyphHinting::Full).build().hinting;
+    const auto full = service.layout(request).unwrap();
+    EXPECT_EQ(full.hinting(), GlyphHinting::Full);
+    EXPECT_EQ(full.fonts()[usize(glyph.font)].id(), font.id());
+    EXPECT_EQ(full.logical_bounds(), layout.logical_bounds());
+    EXPECT_EQ(full.baseline(), layout.baseline());
+    EXPECT_EQ(full.glyphs()[usize()].advance, glyph.advance);
+    auto explicit_full = font.native_raster_options(full.hinting(), 2);
+    EXPECT_EQ(explicit_full.hinting, GlyphHinting::Full);
+    EXPECT_TRUE(explicit_full.autohint);
+    EXPECT_FALSE(explicit_full.supports_x_phase());
+    EXPECT_TRUE(font.rasterize(glyph.glyph, 2, explicit_full).is_ok());
+    explicit_full.x_phase = 1;
+    EXPECT_EQ(font.rasterize(glyph.glyph, 2, explicit_full).unwrap_err(), TextError::InvalidValue);
+    auto explicit_light = font.native_raster_options(GlyphHinting::Light, 2);
+    EXPECT_EQ(explicit_light.hinting, GlyphHinting::Light);
+    EXPECT_TRUE(explicit_light.autohint);
+    EXPECT_TRUE(explicit_light.supports_x_phase());
+
+    request.language = "fr"_str;
+    request.hinting = GlyphHinting::Default;
+    const auto french = service.layout(request).unwrap();
+    const auto &french_font = french.fonts()[usize(french.glyphs()[usize()].font)];
+    EXPECT_EQ(french_font.name(), font.name());
+    EXPECT_TRUE(french_font.id() != font.id());
+    EXPECT_EQ(french_font.native_raster_options(french.hinting(), 1),
+              (GlyphRasterOptions{.hinting = GlyphHinting::Light}));
+    EXPECT_EQ(font.native_raster_options(layout.hinting(), 1), system);
+
+    request.hinting = static_cast<GlyphHinting>(99);
+    EXPECT_EQ(service.layout(request).unwrap_err(), TextError::InvalidValue);
+}
+
+TEST(VectextFreeType, LightHintingAndQuarterPixelRasterization) {
+    const auto same_bitmap = [](const GlyphBitmap &a, const GlyphBitmap &b) {
+        if (a.width != b.width || a.height != b.height || a.origin != b.origin || a.scale != b.scale)
+            return false;
+        for (usize i{}; i < a.coverage.len(); ++i)
+            if (a.coverage[i] != b.coverage[i])
+                return false;
+        return true;
+    };
+    auto service = fixed_service();
+    TextRequest request{.text = "Hj\nHj"_str, .family = "DejaVu Sans"_str, .size = 14};
+    const auto layout = service.layout(request).unwrap();
+    const auto glyph = layout.glyphs()[usize()];
+    const auto &font = layout.fonts()[usize(glyph.font)];
+    ASSERT_TRUE(font.supports_raster_options());
+    const auto initial = font.rasterize(glyph.glyph, 1).unwrap();
+    const auto outline = font.outline(glyph.glyph).unwrap();
+    const auto light = font.rasterize(glyph.glyph, 1, {.hinting = GlyphHinting::Light}).unwrap();
+    const auto phase = font.rasterize(glyph.glyph, 1, {.hinting = GlyphHinting::Light, .x_phase = 3}).unwrap();
+    ASSERT_FALSE(phase.coverage.is_empty());
+    EXPECT_FALSE(same_bitmap(initial, light));
+    EXPECT_FALSE(same_bitmap(light, phase));
+    EXPECT_EQ(phase.origin.x, __builtin_floor(phase.origin.x));
+    EXPECT_EQ(phase.origin.y, light.origin.y);
+
+    const auto ink_center_x = [](const GlyphBitmap &bitmap) {
+        Scalar total{}, weighted{};
+        for (Index y{}; y < bitmap.height; ++y)
+            for (Index x{}; x < bitmap.width; ++x) {
+                const auto alpha = bitmap.coverage[usize(y) * usize(bitmap.width) + usize(x)];
+                total += alpha;
+                weighted += (bitmap.origin.x + x + .5) * alpha;
+            }
+        return weighted / total;
+    };
+    EXPECT_TRUE(__builtin_fabs(ink_center_x(phase) - ink_center_x(light) - .75) < .1);
+    EXPECT_TRUE(same_bitmap(initial, font.rasterize(glyph.glyph, 1).unwrap()));
+    const auto after = font.outline(glyph.glyph).unwrap();
+    ASSERT_EQ(outline.commands.len(), after.commands.len());
+    for (usize i{}; i < outline.commands.len(); ++i) {
+        EXPECT_EQ(outline.commands[i].verb, after.commands[i].verb);
+        EXPECT_EQ(outline.commands[i].end, after.commands[i].end);
+        EXPECT_EQ(outline.commands[i].control1, after.commands[i].control1);
+        EXPECT_EQ(outline.commands[i].control2, after.commands[i].control2);
+    }
+    const auto relayout = service.layout(request).unwrap();
+    EXPECT_EQ(relayout.logical_bounds(), layout.logical_bounds());
+    EXPECT_EQ(relayout.glyphs()[usize()].advance, glyph.advance);
+    EXPECT_EQ(relayout.baseline(), layout.baseline());
+}
+#endif
+
 #if !__is_target_os(macos) && !__is_target_os(windows)
 TEST(VectextFreeType, FontHeightAdvanceRetainsNativeNegativeLeading) {
     auto collection = FontCollection::create({.system_fonts = false}).unwrap();

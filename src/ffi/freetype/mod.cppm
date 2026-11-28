@@ -7,13 +7,19 @@ module;
 #include FT_MULTIPLE_MASTERS_H
 #include FT_TRUETYPE_TABLES_H
 namespace vectext_freetype_constants {
+inline constexpr auto k_FT_LOAD_FORCE_AUTOHINT = FT_LOAD_FORCE_AUTOHINT;
 inline constexpr auto k_FT_LOAD_NO_BITMAP = FT_LOAD_NO_BITMAP;
 inline constexpr auto k_FT_LOAD_NO_HINTING = FT_LOAD_NO_HINTING;
+inline constexpr auto k_FT_LOAD_TARGET_LIGHT = FT_LOAD_TARGET_LIGHT;
+inline constexpr auto k_FT_LOAD_TARGET_NORMAL = FT_LOAD_TARGET_NORMAL;
 inline constexpr auto k_FT_STYLE_FLAG_BOLD = FT_STYLE_FLAG_BOLD;
 inline constexpr auto k_FT_STYLE_FLAG_ITALIC = FT_STYLE_FLAG_ITALIC;
 } // namespace vectext_freetype_constants
+#undef FT_LOAD_FORCE_AUTOHINT
 #undef FT_LOAD_NO_BITMAP
 #undef FT_LOAD_NO_HINTING
+#undef FT_LOAD_TARGET_LIGHT
+#undef FT_LOAD_TARGET_NORMAL
 #undef FT_STYLE_FLAG_BOLD
 #undef FT_STYLE_FLAG_ITALIC
 
@@ -39,11 +45,16 @@ using ::FT_PIXEL_MODE_BGRA;
 using ::FT_PIXEL_MODE_GRAY;
 using ::FT_PIXEL_MODE_MONO;
 using ::FT_Render_Glyph;
+using ::FT_RENDER_MODE_LIGHT;
 using ::FT_RENDER_MODE_NORMAL;
 using ::FT_Select_Charmap;
 using ::FT_Set_Char_Size;
+using ::FT_Set_Transform;
+inline constexpr auto FT_LOAD_FORCE_AUTOHINT = vectext_freetype_constants::k_FT_LOAD_FORCE_AUTOHINT;
 inline constexpr auto FT_LOAD_NO_BITMAP = vectext_freetype_constants::k_FT_LOAD_NO_BITMAP;
 inline constexpr auto FT_LOAD_NO_HINTING = vectext_freetype_constants::k_FT_LOAD_NO_HINTING;
+inline constexpr auto FT_LOAD_TARGET_LIGHT = vectext_freetype_constants::k_FT_LOAD_TARGET_LIGHT;
+inline constexpr auto FT_LOAD_TARGET_NORMAL = vectext_freetype_constants::k_FT_LOAD_TARGET_NORMAL;
 inline constexpr auto FT_STYLE_FLAG_BOLD = vectext_freetype_constants::k_FT_STYLE_FLAG_BOLD;
 inline constexpr auto FT_STYLE_FLAG_ITALIC = vectext_freetype_constants::k_FT_STYLE_FLAG_ITALIC;
 inline bool is_scalable(FT_Face face) { return FT_IS_SCALABLE(face); }

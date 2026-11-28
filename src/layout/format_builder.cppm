@@ -121,6 +121,14 @@ class TextFormatBuilder {
         line_height_alignment(value);
         return rstd::move(*this);
     }
+    auto hinting(GlyphHinting value) & -> TextFormatBuilder & {
+        value_.hinting = value;
+        return *this;
+    }
+    auto hinting(GlyphHinting value) && -> TextFormatBuilder {
+        hinting(value);
+        return rstd::move(*this);
+    }
     auto character_spacing(Scalar value) & -> TextFormatBuilder & {
         value_.character_spacing = rstd::move(value);
         return *this;

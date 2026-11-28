@@ -229,14 +229,24 @@ struct Face {
             return Err(TextError::Font);
         return builder.finish();
     }
-    auto rasterize(Index glyph, Scalar scale) -> Result<GlyphBitmap, TextError> {
+    auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options = {}) -> Result<GlyphBitmap, TextError> {
         auto face = this->face.get();
         if (glyph >= static_cast<Serial>(face->num_glyphs))
             return Err(TextError::InvalidIndex);
         auto size = set_size(scale);
         if (size.is_err())
             return Err(size.unwrap_err());
-        if (ft::FT_Load_Glyph(face, glyph, ft::FT_LOAD_NO_BITMAP | ft::FT_LOAD_NO_HINTING))
+        const auto light = options.hinting == GlyphHinting::Light;
+        const auto hinting = options.hinting == GlyphHinting::None ? ft::FT_LOAD_NO_HINTING
+            : light ? ft::FT_LOAD_TARGET_LIGHT : ft::FT_LOAD_TARGET_NORMAL;
+        const auto flags = ft::FT_LOAD_NO_BITMAP | hinting | (options.autohint ? ft::FT_LOAD_FORCE_AUTOHINT : 0);
+        ft::FT_Vector offset{static_cast<long>(options.x_phase) * 16, 0};
+        if (options.x_phase)
+            ft::FT_Set_Transform(face, nullptr, &offset);
+        const auto loaded = ft::FT_Load_Glyph(face, glyph, flags);
+        if (options.x_phase)
+            ft::FT_Set_Transform(face, nullptr, nullptr);
+        if (loaded)
             return Err(TextError::Raster);
         if (!loaded_glyph_supported())
             return Err(TextError::Unsupported);
@@ -247,7 +257,7 @@ struct Face {
             height > limits.bitmap_extent + Serial(2) ||
             (width > 2 && height > 2 && (width - 2) * (height - 2) > limits.bitmap_bytes))
             return Err(TextError::Limit);
-        if (ft::FT_Render_Glyph(face->glyph, ft::FT_RENDER_MODE_NORMAL))
+        if (ft::FT_Render_Glyph(face->glyph, light ? ft::FT_RENDER_MODE_LIGHT : ft::FT_RENDER_MODE_NORMAL))
             return Err(TextError::Raster);
         auto coverage = bitmap_coverage(face->glyph->bitmap, limits);
         if (coverage.is_err())
