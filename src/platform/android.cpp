@@ -1,11 +1,9 @@
 module vectext;
 import :platform.android;
 import :ffi.android;
-import vectext.ffi.freetype;
 
 namespace vectext::android {
 using namespace rstd::prelude;
-namespace ft = vectext::ffi::freetype;
 
 auto make_config(bool system, ref<str> path) -> Result<Config, TextError> {
     if (!path->is_empty())
@@ -28,31 +26,6 @@ auto same_pattern(const Pattern &a, const Pattern &b) -> bool {
         if (a.axes[i] != b.axes[i])
             return false;
     return true;
-}
-
-auto parse_source(Config &, Vec<u8> bytes, Index index, ref<str> path)
-    -> Result<SourceData, TextError> {
-    ft::Library library;
-    ft::Face face;
-    if (ft::FT_Init_FreeType(library.put()) ||
-        ft::FT_New_Memory_Face(
-            library.get(), reinterpret_cast<const unsigned char *>(bytes.as_slice().as_raw_ptr()),
-            bytes.len().to_primitive(), index, face.put()) ||
-        ft::FT_Select_Charmap(face.get(), ft::FT_ENCODING_UNICODE))
-        return Err(TextError::Font);
-    if (!ft::is_scalable(face.get()))
-        return Err(TextError::Unsupported);
-    auto family = String::make(string_view(face->family_name ? face->family_name : "Unknown"));
-    auto name = String::make(family.as_str());
-    if (face->style_name) {
-        name.push_ascii(' ');
-        name.push_str(string_view(face->style_name));
-    }
-    auto bold = (face->style_flags & ft::FT_STYLE_FLAG_BOLD) != 0;
-    auto italic = (face->style_flags & ft::FT_STYLE_FLAG_ITALIC) != 0;
-    Pattern pattern{String::make(path), index, rstd::uint16_t(bold ? 700 : 400), italic};
-    return Ok(SourceData{rstd::move(bytes), index, rstd::move(name), rstd::move(family), bold,
-                         italic, rstd::move(pattern)});
 }
 
 auto system_match(const Config &config, TextRequest request, Index cp)
@@ -109,12 +82,12 @@ auto source_bold(const SourceData &source) -> bool {
 }
 
 auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
-    return freetype::axes(source.bytes.as_slice(), source.index);
+    return Ok(Vec<FontAxis>::from(source.metadata.axes.as_slice()));
 }
 
 auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits limits,
                 slice<FontVariation> variations) -> Result<empty, TextError> {
     auto coordinates = variations.is_empty() ? source.pattern.axes.as_slice() : variations;
-    return face.initialize(source.bytes.as_slice(), source.index, size, limits, coordinates);
+    return face.configure(source, size, limits, coordinates);
 }
 } // namespace vectext::android

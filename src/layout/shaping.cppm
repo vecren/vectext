@@ -60,11 +60,21 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
                Font &font, bool ligatures, Index limit) -> Result<bool, TextError> {
     const auto begin = source[usize(start)].begin;
     const auto length = source[usize(end - 1)].end - begin;
+#if __is_target_environment(android)
+    Vec<AndroidShapeCharacter> characters;
+    characters.reserve(usize(end - start));
+    for (Index i = start; i < end; ++i) {
+        const auto &character = source[usize(i)];
+        characters.push({character.code, character.begin - begin, character.glyph, character.cluster_end});
+    }
+    auto shaped = shape_latin(font, characters.as_slice(), request.language, ligatures);
+#else
     const auto input = request.text->as_bytes();
     // The endpoints are from the normalized UTF-8 scalars.
     const auto text = rstd::str_::from_utf8_unchecked(
         slice<u8>::from_raw_parts(input.as_raw_ptr() + begin, usize(length)));
     auto shaped = shape_latin(font, text, request.language, ligatures);
+#endif
     if (shaped.is_err() && shaped.unwrap_err() == TextError::Unsupported)
         return Ok(false);
     const auto glyphs = rstd_try(rstd::move(shaped));

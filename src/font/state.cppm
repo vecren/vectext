@@ -5,7 +5,9 @@ import :types;
 import :platform;
 import :platform.common;
 import :font.synthesis;
+#if !__is_target_environment(android)
 import :ffi.harfbuzz;
+#endif
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
@@ -62,8 +64,10 @@ struct Source {
 struct Font {
     Arc<Source> source;
     platform::Face native;
+#if !__is_target_environment(android)
     ffi::harfbuzz::Font shaper;
     Option<TextError> shaping_error;
+#endif
     Scalar size{}, ascent{}, descent{}, height{};
     bool embolden{};
     Serial id{new_identity()}, revision{};

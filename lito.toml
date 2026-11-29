@@ -8,6 +8,10 @@ license = "MIT OR Apache-2.0"
 name = "vectext"
 module = "vectext"
 archive = "vectext"
+when = [{ condition = 'target.os == "android"', source-groups = ["android"] }]
+
+[source-groups.android]
+sources = ["src/layout/android_shaping.cpp", "src/platform/android_font.cpp"]
 
 [profile.base]
 exceptions = false
@@ -23,17 +27,6 @@ fontconfig = { module = "fontconfig", version = ">= 2.14", pub = true, condition
 freetype = { module = "freetype2", version = ">= 24.3", pub = true, condition = 'target.os != "macos" && target.os != "windows" && target.os != "android"' }
 harfbuzz = { module = "harfbuzz", version = ">= 2.3", condition = 'target.os != "macos" && target.os != "windows" && target.os != "android"' }
 
-[external-sources.freetype]
-git = "https://github.com/freetype/freetype.git"
-rev = "37515cf56ba3349656049edbed89ffc6f6466f2d"
-
-[external-dependencies.cmake.android-freetype]
-package = "freetype"
-source = "freetype"
-condition = 'target.os == "android"'
-targets = [{ name = "Freetype::Freetype", pub = true }]
-cache = { BUILD_SHARED_LIBS = false, CMAKE_POSITION_INDEPENDENT_CODE = true, FT_DISABLE_ZLIB = true, FT_DISABLE_BZIP2 = true, FT_DISABLE_PNG = true, FT_DISABLE_HARFBUZZ = true, FT_DISABLE_BROTLI = true, FT_DISABLE_HVF = true }
-
 [external-sources.harfbuzz]
 git = "https://github.com/harfbuzz/harfbuzz.git"
 rev = "35f656a1a2bab548ea7f54a6dd3fba2b09680d14"
@@ -42,14 +35,14 @@ rev = "35f656a1a2bab548ea7f54a6dd3fba2b09680d14"
 package = "harfbuzz"
 source = "harfbuzz"
 adapter = "cmake/harfbuzz.cmake"
-condition = 'target.os == "macos" || target.os == "windows" || target.os == "android"'
+condition = 'target.os == "macos" || target.os == "windows"'
 targets = [{ name = "harfbuzz::harfbuzz" }]
 cache = { BUILD_SHARED_LIBS = false, CMAKE_POSITION_INDEPENDENT_CODE = true, HB_HAVE_CORETEXT = false, HB_BUILD_SUBSET = false, HB_BUILD_RASTER = false, HB_BUILD_VECTOR = false, HB_BUILD_GPU = false }
 
 [[when]]
 condition = 'target.os == "android"'
 [when.usage]
-system-libraries = ["android"]
+system-libraries = ["android", "jnigraphics"]
 
 [[when]]
 condition = 'target.os == "macos"'

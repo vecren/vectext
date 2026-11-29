@@ -3,7 +3,9 @@ module;
 #include <rstd/macro.hpp>
 
 module vectext:layout.shaping_font;
+#if !__is_target_environment(android)
 import :ffi.harfbuzz;
+#endif
 import :font.state;
 import :layout;
 import :types;
@@ -11,8 +13,6 @@ import :types;
 using namespace rstd::prelude;
 
 namespace vectext {
-namespace hb = ffi::harfbuzz;
-
 struct ShapedGlyph {
     Index glyph{}, cluster{};
     Scalar advance{};
@@ -20,6 +20,16 @@ struct ShapedGlyph {
     bool unsafe_to_break{};
 };
 
+#if __is_target_environment(android)
+struct AndroidShapeCharacter {
+    Index code, byte, nominal_glyph;
+    bool grapheme_end;
+};
+
+auto shape_latin(Font &font, slice<AndroidShapeCharacter> characters, ref<str> language, bool ligatures)
+    -> Result<Vec<ShapedGlyph>, TextError>;
+#else
+namespace hb = ffi::harfbuzz;
 constexpr int shape_scale = 1024;
 
 auto reference_shape_table(hb::hb_face_t *, hb::hb_tag_t tag, void *data) -> hb::hb_blob_t * {
@@ -145,4 +155,5 @@ auto shape_latin(Font &font, ref<str> text, ref<str> language, bool ligatures)
     }
     return Ok(rstd::move(result));
 }
+#endif
 } // namespace vectext

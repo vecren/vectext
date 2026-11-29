@@ -1,7 +1,11 @@
+module;
+#include <jni.h>
+
 module vectext:platform.android;
 import :font;
-import :platform.freetype;
 import :platform.common;
+import :platform.android_runtime;
+import :platform.android.sfnt;
 
 namespace vectext::android {
 using namespace rstd::prelude;
@@ -16,13 +20,33 @@ struct Pattern {
     Vec<FontVariation> axes;
 };
 struct SourceData {
-    Vec<u8> bytes;
+    GlobalRef buffer, base_font;
+    slice<u8> bytes;
+    Sfnt metadata;
     Index index{};
     String name, family;
     bool bold{}, italic{};
     Pattern pattern;
 };
-using Face = freetype::Face;
+class Face {
+    const SourceData *source_{};
+    Scalar size_{}, paint_size_{};
+    TextLimits limits_;
+    GlobalRef font_, typeface_, paint_, bounds_;
+
+    auto measure_at(JNIEnv *env, Index glyph, Scalar size) -> Result<GlyphMetrics, TextError>;
+
+  public:
+    Scalar ascent{}, descent{}, height{};
+    auto configure(const SourceData &source, Scalar size, TextLimits limits,
+                   slice<FontVariation> variations) -> Result<empty, TextError>;
+    auto glyph(Index codepoint) const -> Index;
+    auto measure(Index glyph) -> Result<GlyphMetrics, TextError>;
+    auto outline(Index glyph) const -> Result<GlyphOutline, TextError>;
+    auto rasterize(Index glyph, Scalar scale) -> Result<GlyphBitmap, TextError>;
+    auto java_font() const -> jobject { return font_.get(); }
+    auto java_typeface() const -> jobject { return typeface_.get(); }
+};
 
 auto make_config(bool system, ref<str> path) -> Result<Config, TextError>;
 auto parse_source(Config &, Vec<u8> bytes, Index index, ref<str> path)
@@ -34,6 +58,5 @@ auto source_bytes(const SourceData &source) -> Serial;
 auto source_bold(const SourceData &source) -> bool;
 auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError>;
 auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits limits,
-                slice<FontVariation> variations)
-    -> Result<empty, TextError>;
+                slice<FontVariation> variations) -> Result<empty, TextError>;
 } // namespace vectext::android
