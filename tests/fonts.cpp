@@ -376,6 +376,25 @@ TEST(VectextFonts, IsolatedFontconfig) {
     EXPECT_TRUE(collection.stats().font_bytes > 0);
 }
 #endif
+#if __is_target_os(linux) && !__is_target_environment(android)
+TEST(VectextFonts, FontconfigFallbackBudgetSkipsFontsWithoutCoverage) {
+    TextLimits limits;
+    limits.fallback_attempts = 2;
+    auto collection = FontCollection::create({.system_fonts = false, .limits = limits}).unwrap();
+    const ref<str> names[]{"DejaVuSans.ttf"_str, "DejaVuSans-Bold.ttf"_str, "NotoSansCJK-subset.ttf"_str};
+    for (auto name : names) {
+        const auto bytes = font_data(name);
+        collection.add_font(bytes.as_slice()).unwrap();
+    }
+    SystemTextService service(collection);
+    auto layout = service.layout({.text = "A\u4e2d"_str, .family = "DejaVu Sans"_str}).unwrap();
+    EXPECT_EQ(layout.missing_glyphs(), 0u);
+    ASSERT_EQ(layout.glyphs().len(), usize(2));
+    const auto &cjk = layout.glyphs()[usize(1)];
+    EXPECT_TRUE(layout.fonts()[usize(cjk.font)].name()->contains("Noto Sans CJK"_str));
+    EXPECT_TRUE(layout.fonts()[usize(cjk.font)].rasterize(cjk.glyph, 1).is_ok());
+}
+#endif
 TEST(VectextFonts, Budgets) {
     TextLimits limits;
     limits.font_instances = 1;

@@ -6,7 +6,84 @@ import vectext.ffi.fontconfig;
 using namespace rstd::prelude;
 namespace vectext {
 namespace fc = ffi::fontconfig;
-auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, TextError> {
+auto pattern_supports(fc::FcPattern *pattern, Index cp) -> bool {
+    fc::FcCharSet *charset{};
+    return fc::FcPatternGetCharSet(pattern, fc::FC_CHARSET, 0, &charset) != fc::FcResultMatch ||
+           fc::FcCharSetHasChar(charset, cp);
+}
+
+struct FontconfigCandidates {
+    struct Cached {
+        int index;
+        Candidate candidate;
+    };
+
+    fc::FontSet sorted;
+#if __is_target_os(linux) && !__is_target_environment(android)
+    Arc<fc::Pattern> render_request;
+#endif
+    Vec<Cached> cached;
+    Option<Candidate> explicit_source;
+    int explicit_index{-1};
+
+    auto make_candidate(fc::FcPattern *match, Option<Arc<Source>> source) const
+        -> Result<Candidate, TextError> {
+        fc::Pattern copy(fc::FcPatternDuplicate(match));
+        if (!copy)
+            return Err(TextError::Font);
+        return Ok(Candidate{.pattern = rstd::move(copy), .source = rstd::move(source),
+#if __is_target_os(linux) && !__is_target_environment(android)
+                            .render_request = render_request.clone(),
+#endif
+        });
+    }
+
+    auto at(Collection &c, int index) -> Result<Candidate *, TextError> {
+        for (auto &entry : cached)
+            if (entry.index == index)
+                return Ok(&entry.candidate);
+        auto *pattern = sorted->fonts[index];
+        int app{};
+        Option<Arc<Source>> source;
+        if (fc::FcPatternGetInteger(pattern, "vectext-source", 0, &app) == fc::FcResultMatch) {
+            if (app < 0 || usize(app) >= c.sources.len())
+                return Err(TextError::Font);
+            source = Some(c.sources[usize(app)].clone());
+        }
+        auto candidate = make_candidate(pattern, rstd::move(source));
+        if (candidate.is_err())
+            return Err(candidate.unwrap_err());
+        cached.push(Cached{index, rstd::move(candidate).unwrap()});
+        return Ok(&cached[cached.len() - usize(1)].candidate);
+    }
+
+    auto primary(Collection &c) -> Result<Candidate *, TextError> {
+        if (explicit_source)
+            return Ok(&*explicit_source);
+        return at(c, 0);
+    }
+
+    auto first_fallback() const -> int { return explicit_source ? 0 : 1; }
+
+    auto next_fallback(Collection &c, int &cursor, Index cp) -> Result<Candidate *, TextError> {
+        // Unrelated faces (including named instances) must not spend the glyph's fallback budget.
+        while (cursor < sorted->nfont) {
+            const auto index = cursor++;
+            auto *pattern = sorted->fonts[index];
+            if (!pattern_supports(pattern, cp))
+                continue;
+            int app{};
+            if (explicit_source &&
+                fc::FcPatternGetInteger(pattern, "vectext-source", 0, &app) == fc::FcResultMatch &&
+                app == explicit_index)
+                continue;
+            return at(c, index);
+        }
+        return Ok(static_cast<Candidate *>(nullptr));
+    }
+};
+
+auto candidates(Collection &c, TextRequest request) -> Result<FontconfigCandidates, TextError> {
     fc::Pattern pattern(fc::FcPatternCreate());
     auto family = terminated(request.family), language = terminated(request.language);
     if (!pattern ||
@@ -53,46 +130,27 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
                                          nullptr, &status));
     if (!sorted || !sorted->nfont)
         return Err(TextError::Font);
+    FontconfigCandidates output{.sorted = rstd::move(sorted),
 #if __is_target_os(linux) && !__is_target_environment(android)
-    const auto render_request = Arc<fc::Pattern>::make(rstd::move(pattern));
+                                .render_request = Arc<fc::Pattern>::make(rstd::move(pattern)),
 #endif
-    Vec<Candidate> output;
-    auto add_candidate = [&](fc::Pattern match, Option<Arc<Source>> source) {
-        output.push(Candidate{.pattern = rstd::move(match), .source = rstd::move(source),
-#if __is_target_os(linux) && !__is_target_environment(android)
-                              .render_request = render_request.clone(),
-#endif
-        });
     };
     if (request.source.is_some()) {
         if (request.source->collection != c.id)
             return Err(TextError::InvalidValue);
-        for (auto &source : c.sources) {
+        for (usize i{}; i < c.sources.len(); ++i) {
+            auto &source = c.sources[i];
             if (source->id != request.source->source)
                 continue;
-            fc::Pattern copy(fc::FcPatternDuplicate(source->data.pattern.get()));
-            if (!copy)
-                return Err(TextError::Font);
-            add_candidate(rstd::move(copy), Some(source.clone()));
+            auto candidate = output.make_candidate(source->data.pattern.get(), Some(source.clone()));
+            if (candidate.is_err())
+                return Err(candidate.unwrap_err());
+            output.explicit_source = Some(rstd::move(candidate).unwrap());
+            output.explicit_index = static_cast<int>(i.to_primitive());
             break;
         }
-        if (output.is_empty())
+        if (!output.explicit_source)
             return Err(TextError::InvalidValue);
-    }
-    for (int i = 0; i < sorted->nfont && output.len() < usize(c.limits.fallback_attempts); ++i) {
-        fc::Pattern copy(fc::FcPatternDuplicate(sorted->fonts[i]));
-        if (!copy)
-            return Err(TextError::Font);
-        int app{};
-        Option<Arc<Source>> source;
-        if (fc::FcPatternGetInteger(copy.get(), "vectext-source", 0, &app) == fc::FcResultMatch) {
-            if (app < 0 || usize(app) >= c.sources.len())
-                return Err(TextError::Font);
-            source = Some(c.sources[usize(app)].clone());
-            if (request.source.is_some() && (*source)->id == request.source->source)
-                continue;
-        }
-        add_candidate(rstd::move(copy), rstd::move(source));
     }
     return Ok(rstd::move(output));
 }
@@ -181,9 +239,6 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold 
 }
 
 auto candidate_supports(const Candidate &candidate, Index cp) -> bool {
-    fc::FcCharSet *charset{};
-    return fc::FcPatternGetCharSet(candidate.pattern.get(), fc::FC_CHARSET, 0, &charset) !=
-               fc::FcResultMatch ||
-           fc::FcCharSetHasChar(charset, cp);
+    return pattern_supports(candidate.pattern.get(), cp);
 }
 } // namespace vectext

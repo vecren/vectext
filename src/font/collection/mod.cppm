@@ -1,3 +1,6 @@
+module;
+#include <rstd/macro.hpp>
+
 module vectext:font.collection;
 import :font.collection.common;
 #if __is_target_environment(android)
@@ -18,47 +21,69 @@ struct ResolvedGlyph {
     bool missing{};
     GlyphMetrics metrics;
 };
+#if __is_target_os(windows) || __is_target_os(macos) || __is_target_environment(android)
+using FontCandidates = Vec<Candidate>;
+auto primary_candidate(Collection &, FontCandidates &choices) -> Result<Candidate *, TextError> {
+    return Ok(&choices[usize()]);
+}
+#else
+using FontCandidates = FontconfigCandidates;
+auto primary_candidate(Collection &collection, FontCandidates &choices) -> Result<Candidate *, TextError> {
+    return choices.primary(collection);
+}
+#endif
 struct FontResolver {
-    Vec<Candidate> choices;
+    FontCandidates choices;
     Arc<Font> primary;
     TextRequest request;
+    auto probe(Collection &collection, Candidate &candidate, Index cp)
+        -> Result<Option<ResolvedGlyph>, TextError> {
+        auto font = rstd_try(candidate_font(collection, candidate, request.size, request.bold));
+        auto glyph = font->glyph(cp);
+        if (!glyph)
+            return Ok(None());
+        auto measured = font->layout_metrics(glyph);
+        if (measured.is_err()) {
+            auto error = measured.unwrap_err();
+            if (error == TextError::Unsupported)
+                return Ok(None());
+            return Err(error);
+        }
+        return Ok(Some(ResolvedGlyph{rstd::move(font), glyph, false, measured.unwrap()}));
+    }
     auto resolve(Collection &collection, Index cp) -> Result<ResolvedGlyph, TextError> {
+#if __is_target_os(windows) || __is_target_os(macos) || __is_target_environment(android)
         for (auto &candidate : choices) {
-            if (!candidate_supports(candidate, cp))
-                continue;
-            auto loaded = candidate_font(collection, candidate, request.size,request.bold);
-            if (loaded.is_err())
-                return Err(loaded.unwrap_err());
-            auto font = rstd::move(loaded).unwrap();
-            auto glyph = font->glyph(cp);
-            if (!glyph)
-                continue;
-            auto measured = font->layout_metrics(glyph);
-            if (measured.is_err()) {
-                if (measured.unwrap_err() == TextError::Unsupported)
-                    continue;
-                return Err(measured.unwrap_err());
+            if (candidate_supports(candidate, cp)) {
+                auto resolved = rstd_try(probe(collection, candidate, cp));
+                if (resolved)
+                    return Ok(rstd::move(resolved).unwrap());
             }
-            return Ok(ResolvedGlyph{rstd::move(font), glyph, false, measured.unwrap()});
         }
 #if __is_target_os(windows) || __is_target_environment(android)
-        auto fallback = fallback_candidate(collection, choices, request, cp);
-        if (fallback.is_err())
-            return Err(fallback.unwrap_err());
-        if (fallback->is_some()) {
-            auto loaded = candidate_font(collection, **fallback, request.size,request.bold);
-            if (loaded.is_err())
-                return Err(loaded.unwrap_err());
-            auto font = rstd::move(loaded).unwrap();
-            auto glyph = font->glyph(cp);
-            choices.push(rstd::move(**fallback));
-            if (glyph) {
-                auto measured = font->layout_metrics(glyph);
-                if (measured.is_ok())
-                    return Ok(ResolvedGlyph{rstd::move(font), glyph, false, measured.unwrap()});
-                if (measured.unwrap_err() != TextError::Unsupported)
-                    return Err(measured.unwrap_err());
-            }
+        auto fallback = rstd_try(fallback_candidate(collection, choices, request, cp));
+        if (fallback) {
+            auto resolved = rstd_try(probe(collection, *fallback, cp));
+            choices.push(rstd::move(fallback).unwrap());
+            if (resolved)
+                return Ok(rstd::move(resolved).unwrap());
+        }
+#endif
+#else
+        auto *first = rstd_try(choices.primary(collection));
+        if (candidate_supports(*first, cp)) {
+            auto resolved = rstd_try(probe(collection, *first, cp));
+            if (resolved)
+                return Ok(rstd::move(resolved).unwrap());
+        }
+        auto cursor = choices.first_fallback();
+        for (Index attempt = 1; attempt < collection.limits.fallback_attempts; ++attempt) {
+            auto *candidate = rstd_try(choices.next_fallback(collection, cursor, cp));
+            if (!candidate)
+                break;
+            auto resolved = rstd_try(probe(collection, *candidate, cp));
+            if (resolved)
+                return Ok(rstd::move(resolved).unwrap());
         }
 #endif
         auto measured = primary->layout_metrics(0);
@@ -71,14 +96,10 @@ auto resolver(Collection &collection, TextRequest request) -> Result<FontResolve
     if (!request.variations.is_empty() &&
         (request.source.is_none() || collection.registered(*request.source).is_none()))
         return Err(TextError::InvalidValue);
-    auto matched = candidates(collection, request);
-    if (matched.is_err())
-        return Err(matched.unwrap_err());
-    auto choices = rstd::move(matched).unwrap();
-    auto primary = candidate_font(collection, choices[usize()], request.size, request.bold,
-                                  request.variations);
-    if (primary.is_err())
-        return Err(primary.unwrap_err());
-    return Ok(FontResolver{rstd::move(choices), rstd::move(primary).unwrap(), request});
+    auto choices = rstd_try(candidates(collection, request));
+    auto *first = rstd_try(primary_candidate(collection, choices));
+    auto primary = rstd_try(candidate_font(collection, *first, request.size, request.bold,
+                                          request.variations));
+    return Ok(FontResolver{rstd::move(choices), rstd::move(primary), request});
 }
 } // namespace vectext
