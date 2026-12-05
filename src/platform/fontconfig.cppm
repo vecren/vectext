@@ -10,6 +10,7 @@ namespace fc = ffi::fontconfig;
 namespace ft = ffi::freetype;
 using Config = fc::Config;
 using Pattern = fc::Pattern;
+using FontSet = fc::FontSet;
 using Face = freetype::Face;
 struct SourceData {
     Vec<u8> bytes;

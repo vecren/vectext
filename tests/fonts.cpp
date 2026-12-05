@@ -377,6 +377,22 @@ TEST(VectextFonts, IsolatedFontconfig) {
 }
 #endif
 #if __is_target_os(linux) && !__is_target_environment(android)
+TEST(VectextFonts, FontconfigMatchesSeeNewApplicationFonts) {
+    auto collection = FontCollection::create({.system_fonts = false}).unwrap();
+    auto latin = font_data("DejaVuSans.ttf"_str);
+    collection.add_font(latin.as_slice()).unwrap();
+    SystemTextService service(collection);
+    const TextRequest request{.text = "A\u4e2d"_str, .family = "DejaVu Sans"_str};
+    auto before = service.layout(request).unwrap();
+    EXPECT_EQ(before.missing_glyphs(), 1u);
+
+    auto cjk = font_data("NotoSansCJK-subset.ttf"_str);
+    collection.add_font(cjk.as_slice()).unwrap();
+    auto after = service.layout(request).unwrap();
+    EXPECT_EQ(after.missing_glyphs(), 0u);
+    EXPECT_EQ(after.fonts().len(), usize(2));
+}
+
 TEST(VectextFonts, FontconfigFallbackBudgetSkipsFontsWithoutCoverage) {
     TextLimits limits;
     limits.fallback_attempts = 2;

@@ -18,22 +18,19 @@ struct FontconfigCandidates {
         Candidate candidate;
     };
 
-    fc::FontSet sorted;
-#if __is_target_os(linux) && !__is_target_environment(android)
-    Arc<fc::Pattern> render_request;
-#endif
+    Arc<FontconfigMatch> match;
     Vec<Cached> cached;
     Option<Candidate> explicit_source;
     int explicit_index{-1};
 
-    auto make_candidate(fc::FcPattern *match, Option<Arc<Source>> source) const
+    auto make_candidate(fc::FcPattern *pattern, Option<Arc<Source>> source) const
         -> Result<Candidate, TextError> {
-        fc::Pattern copy(fc::FcPatternDuplicate(match));
+        fc::Pattern copy(fc::FcPatternDuplicate(pattern));
         if (!copy)
             return Err(TextError::Font);
         return Ok(Candidate{.pattern = rstd::move(copy), .source = rstd::move(source),
 #if __is_target_os(linux) && !__is_target_environment(android)
-                            .render_request = render_request.clone(),
+                            .render_request = match->request.clone(),
 #endif
         });
     }
@@ -42,7 +39,7 @@ struct FontconfigCandidates {
         for (auto &entry : cached)
             if (entry.index == index)
                 return Ok(&entry.candidate);
-        auto *pattern = sorted->fonts[index];
+        auto *pattern = match->sorted->fonts[index];
         int app{};
         Option<Arc<Source>> source;
         if (fc::FcPatternGetInteger(pattern, "vectext-source", 0, &app) == fc::FcResultMatch) {
@@ -67,9 +64,9 @@ struct FontconfigCandidates {
 
     auto next_fallback(Collection &c, int &cursor, Index cp) -> Result<Candidate *, TextError> {
         // Unrelated faces (including named instances) must not spend the glyph's fallback budget.
-        while (cursor < sorted->nfont) {
+        while (cursor < match->sorted->nfont) {
             const auto index = cursor++;
-            auto *pattern = sorted->fonts[index];
+            auto *pattern = match->sorted->fonts[index];
             if (!pattern_supports(pattern, cp))
                 continue;
             int app{};
@@ -83,7 +80,19 @@ struct FontconfigCandidates {
     }
 };
 
-auto candidates(Collection &c, TextRequest request) -> Result<FontconfigCandidates, TextError> {
+auto fontconfig_match(Collection &c, const TextRequest &request) -> Result<Arc<FontconfigMatch>, TextError> {
+    auto &cache = c.fontconfig_matches;
+    for (auto i = cache.len(); i > usize();) {
+        --i;
+        if (!cache[i]->matches(request))
+            continue;
+        if (i + usize(1) != cache.len()) {
+            auto recent = cache.remove(i);
+            cache.push(rstd::move(recent));
+        }
+        return Ok(cache[cache.len() - usize(1)].clone());
+    }
+
     fc::Pattern pattern(fc::FcPatternCreate());
     auto family = terminated(request.family), language = terminated(request.language);
     if (!pattern ||
@@ -130,11 +139,22 @@ auto candidates(Collection &c, TextRequest request) -> Result<FontconfigCandidat
                                          nullptr, &status));
     if (!sorted || !sorted->nfont)
         return Err(TextError::Font);
-    FontconfigCandidates output{.sorted = rstd::move(sorted),
-#if __is_target_os(linux) && !__is_target_environment(android)
-                                .render_request = Arc<fc::Pattern>::make(rstd::move(pattern)),
-#endif
-    };
+    auto match = Arc<FontconfigMatch>::make(FontconfigMatch{
+        String::make(request.family), String::make(request.language), request.size, request.bold, request.italic,
+        rstd::move(sorted), Arc<fc::Pattern>::make(rstd::move(pattern)),
+    });
+    constexpr usize match_capacity{32};
+    if (cache.len() == match_capacity)
+        cache.remove(usize());
+    cache.push(match.clone());
+    return Ok(rstd::move(match));
+}
+
+auto candidates(Collection &c, TextRequest request) -> Result<FontconfigCandidates, TextError> {
+    auto matched = fontconfig_match(c, request);
+    if (matched.is_err())
+        return Err(matched.unwrap_err());
+    FontconfigCandidates output{.match = matched.unwrap()};
     if (request.source.is_some()) {
         if (request.source->collection != c.id)
             return Err(TextError::InvalidValue);

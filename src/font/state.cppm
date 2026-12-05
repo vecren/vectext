@@ -149,6 +149,20 @@ struct Font {
     }
 #endif
 };
+#if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
+struct FontconfigMatch {
+    String family, language;
+    Scalar size;
+    bool bold, italic;
+    platform::FontSet sorted;
+    Arc<platform::Pattern> request;
+
+    auto matches(const TextRequest &value) const -> bool {
+        return family.as_str() == value.family && language.as_str() == value.language &&
+               size == value.size && bold == value.bold && italic == value.italic;
+    }
+};
+#endif
 struct Collection {
     Serial id{new_identity()};
     bool system;
@@ -160,6 +174,9 @@ struct Collection {
     Vec<Weak<Source>> all_sources;
     Vec<Weak<Font>> instances;
     Vec<Arc<Font>> retained;
+#if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
+    Vec<Arc<FontconfigMatch>> fontconfig_matches;
+#endif
     rstd::sync::Mutex<empty> mutex;
     Collection(bool system, String path, TextLimits limits)
         : system(system), config_path(rstd::move(path)), limits(limits) {}
@@ -178,6 +195,9 @@ struct Collection {
     }
     void clear_cache() {
         retained.clear();
+#if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
+        fontconfig_matches.clear();
+#endif
         for (usize i{}; i < sources.len();) {
             if (!sources[i]->application) {
                 sources.remove(i);
