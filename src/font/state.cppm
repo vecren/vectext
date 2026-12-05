@@ -154,8 +154,11 @@ struct FontconfigMatch {
     String family, language;
     Scalar size;
     bool bold, italic;
-    platform::FontSet sorted;
     Arc<platform::Pattern> request;
+    platform::FontSet application;
+    // Match results are populated under Collection::mutex.
+    mutable platform::Pattern primary;
+    mutable platform::FontSet fallback;
 
     auto matches(const TextRequest &value) const -> bool {
         return family.as_str() == value.family && language.as_str() == value.language &&
@@ -263,7 +266,7 @@ struct Candidate {
     Option<Arc<Source>> source;
     Scalar scale{1};
 #if __is_target_os(linux) && !__is_target_environment(android)
-    Arc<platform::Pattern> render_request;
+    Option<Arc<platform::Pattern>> render_request;
 #endif
 };
 } // namespace vectext

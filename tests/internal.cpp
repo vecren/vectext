@@ -4,6 +4,9 @@ module vectext;
 import :font.raster;
 import :layout.build;
 import :font.synthesis;
+#if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
+import :font.collection.common;
+#endif
 #if !__is_target_os(macos) && !__is_target_os(windows)
 import vectext.ffi.freetype;
 import :platform.freetype;
@@ -11,6 +14,57 @@ import :platform.freetype;
 import rstd.test;
 using namespace vectext;
 using namespace rstd::prelude;
+#if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
+TEST(VectextInternal, FontconfigSortsOnlyOnFallback) {
+    using namespace rstd::literals;
+    auto directory = rstd::path::PathBuf::from(__FILE__ ""_str);
+    auto data = rstd::path::PathBuf::from(directory.as_path().parent().unwrap());
+    data.push(rstd::path::PathBuf::from("data"_str).as_path());
+    Collection collection(false, String(), {});
+    collection.config = collection.make_config().unwrap();
+    const ref<str> names[]{"DejaVuSans.ttf"_str, "NotoSansCJK-subset.ttf"_str};
+    for (auto name : names) {
+        auto path = rstd::path::PathBuf::from(data.as_path());
+        path.push(rstd::path::PathBuf::from(name).as_path());
+        auto bytes = rstd::fs::read(path.as_path()).unwrap();
+        ASSERT_TRUE(add_source(collection, rstd::move(bytes), 0, String(), true).is_ok());
+    }
+
+    TextRequest request{.text = "Latin"_str, .family = "DejaVu Sans"_str};
+    ASSERT_TRUE(build_layout(collection, request).is_ok());
+    ASSERT_EQ(collection.fontconfig_matches.len(), usize(1));
+    const auto match = collection.fontconfig_matches[usize()].clone();
+    ASSERT_TRUE(bool(match->primary));
+    EXPECT_FALSE(bool(match->fallback));
+    const auto primary = match->primary.get();
+
+    request.text = "A中"_str;
+    EXPECT_EQ(build_layout(collection, request).unwrap().data.missing_glyphs, 0u);
+    ASSERT_TRUE(bool(match->fallback));
+    const auto fallback = match->fallback.get();
+    request.text = "中B"_str;
+    EXPECT_EQ(build_layout(collection, request).unwrap().data.missing_glyphs, 0u);
+    ASSERT_EQ(collection.fontconfig_matches.len(), usize(1));
+    const auto &reused = collection.fontconfig_matches[usize()];
+    EXPECT_EQ(reused->primary.get(), primary);
+    EXPECT_EQ(reused->fallback.get(), fallback);
+
+    collection.clear_cache();
+    EXPECT_TRUE(collection.fontconfig_matches.is_empty());
+    request.text = "Latin"_str;
+    request.source = Some(FontSource{collection.id, collection.sources[usize()]->id});
+    ASSERT_TRUE(build_layout(collection, request).is_ok());
+    ASSERT_EQ(collection.fontconfig_matches.len(), usize(1));
+    EXPECT_FALSE(bool(collection.fontconfig_matches[usize()]->primary));
+    EXPECT_FALSE(bool(collection.fontconfig_matches[usize()]->fallback));
+    request.text = "A中"_str;
+    EXPECT_EQ(build_layout(collection, request).unwrap().data.missing_glyphs, 0u);
+    ASSERT_EQ(collection.fontconfig_matches.len(), usize(1));
+    const auto &explicit_match = collection.fontconfig_matches[usize()];
+    EXPECT_FALSE(bool(explicit_match->primary));
+    EXPECT_TRUE(bool(explicit_match->fallback));
+}
+#endif
 TEST(VectextInternal, SyntheticBoldCoverageAndLimits) {
     GlyphBitmap input{2,1,{},1,{}}; input.coverage.push(100);input.coverage.push(200);
     auto output=embolden_bitmap(rstd::move(input),.5,{}).unwrap();

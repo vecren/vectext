@@ -69,6 +69,7 @@ using ::FcFontSet;
 using ::FcFontSetAdd;
 using ::FcFontSetCreate;
 using ::FcFontSetDestroy;
+using ::FcFontSetMatch;
 using ::FcFontSetSort;
 using ::FcFreeTypeQueryFace;
 using ::FcInitLoadConfigAndFonts;

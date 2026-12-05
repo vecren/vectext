@@ -12,6 +12,35 @@ auto pattern_supports(fc::FcPattern *pattern, Index cp) -> bool {
            fc::FcCharSetHasChar(charset, cp);
 }
 
+auto same_face(fc::FcPattern *a, fc::FcPattern *b) -> bool {
+    int a_index{}, b_index{};
+    const bool a_application =
+        fc::FcPatternGetInteger(a, "vectext-source", 0, &a_index) == fc::FcResultMatch;
+    const bool b_application =
+        fc::FcPatternGetInteger(b, "vectext-source", 0, &b_index) == fc::FcResultMatch;
+    if (a_application || b_application)
+        return a_application && b_application && a_index == b_index;
+
+    fc::FcChar8 *a_file{}, *b_file{};
+    return fc::FcPatternGetInteger(a, fc::FC_INDEX, 0, &a_index) == fc::FcResultMatch &&
+           fc::FcPatternGetInteger(b, fc::FC_INDEX, 0, &b_index) == fc::FcResultMatch &&
+           a_index == b_index &&
+           fc::FcPatternGetString(a, fc::FC_FILE, 0, &a_file) == fc::FcResultMatch &&
+           fc::FcPatternGetString(b, fc::FC_FILE, 0, &b_file) == fc::FcResultMatch &&
+           string_view(reinterpret_cast<const char *>(a_file)) ==
+               string_view(reinterpret_cast<const char *>(b_file));
+}
+
+auto font_sets(Collection &c, const FontconfigMatch &match, fc::FcFontSet *(&sets)[3]) -> int {
+    sets[0] = match.application.get();
+    int count = 1;
+    const decltype(fc::FcSetSystem) kinds[]{fc::FcSetSystem, fc::FcSetApplication};
+    for (auto kind : kinds)
+        if (auto *set = fc::FcConfigGetFonts(c.config.get(), kind))
+            sets[count++] = set;
+    return count;
+}
+
 struct FontconfigCandidates {
     struct Cached {
         int index;
@@ -20,26 +49,26 @@ struct FontconfigCandidates {
 
     Arc<FontconfigMatch> match;
     Vec<Cached> cached;
-    Option<Candidate> explicit_source;
+    Option<Candidate> selected_primary;
     int explicit_index{-1};
 
-    auto make_candidate(fc::FcPattern *pattern, Option<Arc<Source>> source) const
+    auto make_candidate(fc::FcPattern *pattern, Option<Arc<Source>> source, bool prepared = false) const
         -> Result<Candidate, TextError> {
         fc::Pattern copy(fc::FcPatternDuplicate(pattern));
         if (!copy)
             return Err(TextError::Font);
-        return Ok(Candidate{.pattern = rstd::move(copy), .source = rstd::move(source),
+        Candidate candidate{.pattern = rstd::move(copy), .source = rstd::move(source)};
 #if __is_target_os(linux) && !__is_target_environment(android)
-                            .render_request = match->request.clone(),
+        if (!prepared)
+            candidate.render_request = Some(match->request.clone());
+#else
+        (void)prepared;
 #endif
-        });
+        return Ok(rstd::move(candidate));
     }
 
-    auto at(Collection &c, int index) -> Result<Candidate *, TextError> {
-        for (auto &entry : cached)
-            if (entry.index == index)
-                return Ok(&entry.candidate);
-        auto *pattern = match->sorted->fonts[index];
+    auto matched_candidate(Collection &c, fc::FcPattern *pattern, bool prepared = false) const
+        -> Result<Candidate, TextError> {
         int app{};
         Option<Arc<Source>> source;
         if (fc::FcPatternGetInteger(pattern, "vectext-source", 0, &app) == fc::FcResultMatch) {
@@ -47,7 +76,14 @@ struct FontconfigCandidates {
                 return Err(TextError::Font);
             source = Some(c.sources[usize(app)].clone());
         }
-        auto candidate = make_candidate(pattern, rstd::move(source));
+        return make_candidate(pattern, rstd::move(source), prepared);
+    }
+
+    auto at(Collection &c, int index) -> Result<Candidate *, TextError> {
+        for (auto &entry : cached)
+            if (entry.index == index)
+                return Ok(&entry.candidate);
+        auto candidate = matched_candidate(c, match->fallback->fonts[index]);
         if (candidate.is_err())
             return Err(candidate.unwrap_err());
         cached.push(Cached{index, rstd::move(candidate).unwrap()});
@@ -55,24 +91,47 @@ struct FontconfigCandidates {
     }
 
     auto primary(Collection &c) -> Result<Candidate *, TextError> {
-        if (explicit_source)
-            return Ok(&*explicit_source);
-        return at(c, 0);
+        if (selected_primary)
+            return Ok(&*selected_primary);
+        if (!match->primary) {
+            fc::FcFontSet *sets[3];
+            const auto count = font_sets(c, *match, sets);
+            fc::FcResult status;
+            match->primary.reset(fc::FcFontSetMatch(c.config.get(), sets, count, match->request->get(),
+                                                    &status));
+            if (!match->primary)
+                return Err(TextError::Font);
+        }
+        auto result = matched_candidate(c, match->primary.get(), true);
+        if (result.is_err())
+            return Err(result.unwrap_err());
+        selected_primary = Some(rstd::move(result).unwrap());
+        return Ok(&*selected_primary);
     }
 
-    auto first_fallback() const -> int { return explicit_source ? 0 : 1; }
+    auto is_primary(fc::FcPattern *pattern) const -> bool {
+        if (explicit_index < 0)
+            return same_face(match->primary.get(), pattern);
+        int app{};
+        return fc::FcPatternGetInteger(pattern, "vectext-source", 0, &app) == fc::FcResultMatch &&
+               app == explicit_index;
+    }
 
     auto next_fallback(Collection &c, int &cursor, Index cp) -> Result<Candidate *, TextError> {
+        if (!match->fallback) {
+            fc::FcFontSet *sets[3];
+            const auto count = font_sets(c, *match, sets);
+            fc::FcResult status;
+            match->fallback.reset(fc::FcFontSetSort(c.config.get(), sets, count, match->request->get(),
+                                                    fc::FcFalse, nullptr, &status));
+            if (!match->fallback)
+                return Err(TextError::Font);
+        }
         // Unrelated faces (including named instances) must not spend the glyph's fallback budget.
-        while (cursor < match->sorted->nfont) {
+        while (cursor < match->fallback->nfont) {
             const auto index = cursor++;
-            auto *pattern = match->sorted->fonts[index];
-            if (!pattern_supports(pattern, cp))
-                continue;
-            int app{};
-            if (explicit_source &&
-                fc::FcPatternGetInteger(pattern, "vectext-source", 0, &app) == fc::FcResultMatch &&
-                app == explicit_index)
+            auto *pattern = match->fallback->fonts[index];
+            if (!pattern_supports(pattern, cp) || is_primary(pattern))
                 continue;
             return at(c, index);
         }
@@ -126,22 +185,9 @@ auto fontconfig_match(Collection &c, const TextRequest &request) -> Result<Arc<F
             return Err(TextError::Font);
         copy.release();
     }
-    fc::FcFontSet *sets[3]{memory.get()};
-    int count = 1;
-    const decltype(fc::FcSetSystem) kinds[]{fc::FcSetSystem, fc::FcSetApplication};
-    for (auto kind : kinds) {
-        auto *set = fc::FcConfigGetFonts(c.config.get(), kind);
-        if (set)
-            sets[count++] = set;
-    }
-    fc::FcResult status;
-    fc::FontSet sorted(fc::FcFontSetSort(c.config.get(), sets, count, pattern.get(), fc::FcFalse,
-                                         nullptr, &status));
-    if (!sorted || !sorted->nfont)
-        return Err(TextError::Font);
     auto match = Arc<FontconfigMatch>::make(FontconfigMatch{
         String::make(request.family), String::make(request.language), request.size, request.bold, request.italic,
-        rstd::move(sorted), Arc<fc::Pattern>::make(rstd::move(pattern)),
+        Arc<fc::Pattern>::make(rstd::move(pattern)), rstd::move(memory),
     });
     constexpr usize match_capacity{32};
     if (cache.len() == match_capacity)
@@ -165,11 +211,11 @@ auto candidates(Collection &c, TextRequest request) -> Result<FontconfigCandidat
             auto candidate = output.make_candidate(source->data.pattern.get(), Some(source.clone()));
             if (candidate.is_err())
                 return Err(candidate.unwrap_err());
-            output.explicit_source = Some(rstd::move(candidate).unwrap());
+            output.selected_primary = Some(rstd::move(candidate).unwrap());
             output.explicit_index = static_cast<int>(i.to_primitive());
             break;
         }
-        if (!output.explicit_source)
+        if (!output.selected_primary)
             return Err(TextError::InvalidValue);
     }
     return Ok(rstd::move(output));
@@ -177,12 +223,17 @@ auto candidates(Collection &c, TextRequest request) -> Result<FontconfigCandidat
 #if __is_target_os(linux) && !__is_target_environment(android)
 auto matched_raster_options(Collection &collection, const Candidate &candidate)
     -> Result<GlyphRasterOptions, TextError> {
-    fc::Pattern rendered(fc::FcFontRenderPrepare(collection.config.get(), candidate.render_request->get(),
-                                                 candidate.pattern.get()));
-    if (!rendered)
-        return Err(TextError::Font);
+    auto *pattern = candidate.pattern.get();
+    fc::Pattern rendered;
+    if (candidate.render_request) {
+        rendered.reset(fc::FcFontRenderPrepare(collection.config.get(), (*candidate.render_request)->get(),
+                                               pattern));
+        if (!rendered)
+            return Err(TextError::Font);
+        pattern = rendered.get();
+    }
     int hint_style = fc::FC_HINT_FULL;
-    fc::FcPatternGetInteger(rendered.get(), fc::FC_HINT_STYLE, 0, &hint_style);
+    fc::FcPatternGetInteger(pattern, fc::FC_HINT_STYLE, 0, &hint_style);
     auto hinting = GlyphHinting::Full;
     switch (hint_style) {
     case fc::FC_HINT_NONE: hinting = GlyphHinting::None; break;
@@ -190,7 +241,7 @@ auto matched_raster_options(Collection &collection, const Candidate &candidate)
     case fc::FC_HINT_MEDIUM: hinting = GlyphHinting::Medium; break;
     }
     fc::FcBool autohint{};
-    fc::FcPatternGetBool(rendered.get(), fc::FC_AUTOHINT, 0, &autohint);
+    fc::FcPatternGetBool(pattern, fc::FC_AUTOHINT, 0, &autohint);
     return Ok(GlyphRasterOptions{.hinting = hinting, .autohint = autohint != fc::FcFalse});
 }
 #endif

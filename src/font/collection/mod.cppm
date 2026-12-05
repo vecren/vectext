@@ -76,7 +76,7 @@ struct FontResolver {
             if (resolved)
                 return Ok(rstd::move(resolved).unwrap());
         }
-        auto cursor = choices.first_fallback();
+        int cursor{};
         for (Index attempt = 1; attempt < collection.limits.fallback_attempts; ++attempt) {
             auto *candidate = rstd_try(choices.next_fallback(collection, cursor, cp));
             if (!candidate)
