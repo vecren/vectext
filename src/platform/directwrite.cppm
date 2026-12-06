@@ -308,6 +308,11 @@ struct Face {
     Pattern font;
     Scalar size{}, ascent{}, descent{}, height{}, units{};
     TextLimits limits;
+    bool color_capable{};
+    auto has_color_glyphs() const -> bool { return color_capable; }
+    auto glyph_color(Index) const -> GlyphColor {
+        return color_capable ? GlyphColor::Unsupported : GlyphColor::Monochrome;
+    }
     auto glyph(Index cp) -> Index {
         unsigned short result{};
         return dw::glyph_indices(font.get(), &cp, 1, &result) < 0 ? 0 : result;
@@ -506,6 +511,7 @@ auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits li
     }
     face.size = size;
     face.limits = limits;
+    face.color_capable = face.font->IsColorFont();
     dw::DWRITE_FONT_METRICS metrics{};
     face.font->GetMetrics(&metrics);
     if (!metrics.designUnitsPerEm)

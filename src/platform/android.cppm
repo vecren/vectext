@@ -41,6 +41,10 @@ class Face {
     auto configure(const SourceData &source, Scalar size, TextLimits limits,
                    slice<FontVariation> variations) -> Result<empty, TextError>;
     auto glyph(Index codepoint) const -> Index;
+    auto has_color_glyphs() const -> bool { return source_->metadata.color_capable; }
+    auto glyph_color(Index) const -> GlyphColor {
+        return has_color_glyphs() ? GlyphColor::Unsupported : GlyphColor::Monochrome;
+    }
     auto measure(Index glyph) -> Result<GlyphMetrics, TextError>;
     auto outline(Index glyph) const -> Result<GlyphOutline, TextError>;
     auto rasterize(Index glyph, Scalar scale) -> Result<GlyphBitmap, TextError>;

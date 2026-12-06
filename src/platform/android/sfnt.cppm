@@ -96,7 +96,7 @@ auto cmap_length(Bytes cmap, Serial offset, Index format) -> Serial {
 
 struct Sfnt {
     String family, name;
-    bool bold{}, italic{};
+    bool bold{}, italic{}, color_capable{};
     Index glyph_count{};
     Vec<FontAxis> axes;
     Serial cmap_offset{}, cmap_length{};
@@ -199,6 +199,10 @@ inline auto read_sfnt(slice<u8> data, Index face) -> Result<Sfnt, TextError> {
     if (!head.contains(0, 46) || !maxp.contains(0, 6) || !cmap.contains(0, 4))
         return Err(TextError::Font);
     Sfnt result;
+    result.color_capable = table(font_axis_tag('C', 'O', 'L', 'R')).size() ||
+                           table(font_axis_tag('C', 'B', 'D', 'T')).size() ||
+                           table(font_axis_tag('s', 'b', 'i', 'x')).size() ||
+                           table(font_axis_tag('S', 'V', 'G', ' ')).size();
     result.glyph_count = maxp.word(4);
     if (!result.glyph_count || !cmap.contains(4, Serial(cmap.word(2)) * 8))
         return Err(TextError::Font);

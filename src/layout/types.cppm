@@ -338,6 +338,14 @@ struct GlyphBitmap {
     Scalar scale{1};
     Vec<unsigned char> coverage;
 };
+enum class GlyphColor { Monochrome, Color, Unsupported };
+struct ColorGlyphBitmap {
+    Index width{}, height{};
+    Point origin;
+    Scalar scale{1};
+    // Tightly packed, top-down RGBA8 in linear sRGB, with premultiplied alpha.
+    Vec<unsigned char> rgba;
+};
 enum class GlyphOutlineVerb { Move, Line, Quadratic, Cubic, Close };
 struct GlyphOutlineCommand {
     GlyphOutlineVerb verb;
@@ -359,6 +367,11 @@ struct FontRasterizer {
         if (options != GlyphRasterOptions{}) return Err(TextError::Unsupported);
         return rasterize(glyph, scale);
     }
+    // Metadata only. Unsupported means the backend cannot produce color for this glyph or face.
+    virtual auto glyph_color(Index) const -> GlyphColor { return GlyphColor::Monochrome; }
+    // No color image leaves the caller free to request coverage instead.
+    virtual auto rasterize_color(Index, Scalar, GlyphRasterOptions) const
+        -> Result<Option<ColorGlyphBitmap>, TextError> { return Ok(None()); }
     virtual auto outline(Index) const -> Result<GlyphOutline, TextError> { return Err(TextError::Unsupported); }
 };
 class SystemTextService;
@@ -395,6 +408,7 @@ class FontInstance {
     }
     auto id() const -> Serial { return data_->id; }
     auto name() const -> ref<str> { return data_->name.as_str(); }
+    auto glyph_color(Index glyph) const -> GlyphColor { return data_->rasterizer->glyph_color(glyph); }
     // Coordinates are relative to the glyph baseline at the layout size, with Y pointing down.
     auto outline(Index glyph) const -> Result<GlyphOutline, TextError> { return data_->rasterizer->outline(glyph); }
     auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options = {}) const -> Result<GlyphBitmap, TextError> {
@@ -406,6 +420,19 @@ class FontInstance {
         auto bitmap = rstd::move(result).unwrap();
         if (bitmap.scale != scale || !finite(bitmap.origin.x) || !finite(bitmap.origin.y) ||
             Serial(bitmap.width) * bitmap.height != bitmap.coverage.len().to_primitive())
+            return Err(TextError::Raster);
+        return Ok(rstd::move(bitmap));
+    }
+    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options = {}) const
+        -> Result<Option<ColorGlyphBitmap>, TextError> {
+        if (!finite(scale) || scale <= 0 || scale > 64 || !options.valid())
+            return Err(TextError::InvalidValue);
+        auto result = data_->rasterizer->rasterize_color(glyph, scale, options);
+        if (result.is_err()) return Err(result.unwrap_err());
+        auto bitmap = rstd::move(result).unwrap();
+        if (bitmap && (bitmap->scale != scale || !finite(bitmap->origin.x) || !finite(bitmap->origin.y) ||
+                       bitmap->rgba.len().to_primitive() % 4 != 0 ||
+                       Serial(bitmap->width) * bitmap->height != bitmap->rgba.len().to_primitive() / 4))
             return Err(TextError::Raster);
         return Ok(rstd::move(bitmap));
     }

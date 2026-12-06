@@ -101,17 +101,11 @@ struct Font {
     auto measure_impl(Index glyph, bool for_layout) -> Result<GlyphMetrics, TextError> {
         if (size == 0) return Ok(GlyphMetrics{});
         auto guard = mutex.lock().unwrap();
-        auto value=native.measure(glyph);
-        if (value.is_ok() && for_layout) {
-            auto supported = []<class Native>(Native &face) {
-                if constexpr (requires { face.loaded_glyph_supported(); })
-                    return face.loaded_glyph_supported();
-                else
-                    return true;
-            };
-            if (!supported(native))
-                return Err(TextError::Unsupported);
-        }
+        auto value = [=]<class Native>(Native &face) {
+            if constexpr (requires { face.layout_metrics(glyph); })
+                if (for_layout) return face.layout_metrics(glyph);
+            return face.measure(glyph);
+        }(native);
         if (value.is_ok() && embolden) {
             auto strength=size/24;
             if (value->advance>0) value->advance+=strength;
@@ -124,6 +118,21 @@ struct Font {
     }
     auto layout_metrics(Index glyph) -> Result<GlyphMetrics, TextError> {
         return measure_impl(glyph, true);
+    }
+    auto glyph_color(Index glyph) -> GlyphColor {
+        if (size == 0 || !native.has_color_glyphs()) return GlyphColor::Monochrome;
+        auto guard = mutex.lock().unwrap();
+        return native.glyph_color(glyph);
+    }
+    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options)
+        -> Result<Option<ColorGlyphBitmap>, TextError> {
+        if (size == 0 || !native.has_color_glyphs()) return Ok(None());
+        auto guard = mutex.lock().unwrap();
+        return [=]<class Native>(Native &face) -> Result<Option<ColorGlyphBitmap>, TextError> {
+            if constexpr (requires { face.rasterize_color(glyph, scale, options); })
+                return face.rasterize_color(glyph, scale, options);
+            return Ok(None());
+        }(native);
     }
     auto outline(Index glyph) -> Result<GlyphOutline, TextError> {
         if (size == 0) return Ok(GlyphOutline{});

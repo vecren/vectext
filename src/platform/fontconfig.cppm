@@ -41,12 +41,8 @@ auto parse_source(Config &, Vec<u8> bytes, Index index, ref<str> path)
     -> Result<SourceData, TextError> {
     ft::Library library;
     ft::Face face;
-    if (ft::FT_Init_FreeType(library.put()) ||
-        ft::FT_New_Memory_Face(
-            library.get(), reinterpret_cast<const unsigned char *>(bytes.as_slice().as_raw_ptr()),
-            bytes.len().to_primitive(), index, face.put()) ||
-        !ft::is_scalable(face.get()) || ft::FT_Select_Charmap(face.get(), ft::FT_ENCODING_UNICODE))
-        return Err(TextError::Font);
+    auto opened = freetype::open_face(library, face, bytes.as_slice(), index);
+    if (opened.is_err()) return Err(opened.unwrap_err());
     auto name = String::make(string_view(face->family_name ? face->family_name : "Unknown"));
     if (face->style_name) {
         name.push_ascii(' ');

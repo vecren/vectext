@@ -27,6 +27,11 @@ struct Rasterizer final : FontRasterizer {
             return Err(TextError::Unsupported);
         return font->rasterize(glyph, scale, options);
     }
+    auto glyph_color(Index glyph) const -> GlyphColor override { return font->glyph_color(glyph); }
+    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options) const
+        -> Result<Option<ColorGlyphBitmap>, TextError> override {
+        return font->rasterize_color(glyph, scale, options);
+    }
     auto outline(Index glyph) const -> Result<GlyphOutline, TextError> override { return font->outline(glyph); }
 };
 } // namespace vectext

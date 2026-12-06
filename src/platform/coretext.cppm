@@ -186,6 +186,11 @@ struct Face {
     NativeFont font;
     Scalar size{}, ascent{}, descent{}, height{};
     TextLimits limits;
+    bool color_capable{};
+    auto has_color_glyphs() const -> bool { return color_capable; }
+    auto glyph_color(Index) const -> GlyphColor {
+        return color_capable ? GlyphColor::Unsupported : GlyphColor::Monochrome;
+    }
     auto glyph(Index codepoint) -> Index {
         cf::UniChar chars[2]{};
         cg::CGGlyph glyphs[2]{};
@@ -247,12 +252,7 @@ struct Face {
                                 bounds.size.width, bounds.size.height}});
     }
     auto empty_glyph(Index index) -> Result<empty, TextError> {
-        const unsigned color_tables[]{0x434f4c52, 0x43424454, 0x73626978, 0x53564720};
-        for (auto table : color_tables) {
-            Owned<cf::CFDataRef> data(
-                ct::CTFontCopyTable(font.get(), table, ct::kCTFontTableOptionNoOptions));
-            if (data) return Err(TextError::Unsupported);
-        }
+        if (color_capable) return Err(TextError::Unsupported);
         auto metrics = measure(index);
         if (metrics.is_err()) return Err(metrics.unwrap_err());
         if (metrics->ink.width > 0 && metrics->ink.height > 0) return Err(TextError::Unsupported);
@@ -384,6 +384,15 @@ auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits li
     face.font.reset(ct::CTFontCreateWithFontDescriptor(descriptor.get(), size, nullptr));
     if (!face.font)
         return Err(TextError::Font);
+    constexpr Index color_tables[]{font_axis_tag('C', 'O', 'L', 'R'), font_axis_tag('C', 'B', 'D', 'T'),
+                                   font_axis_tag('s', 'b', 'i', 'x'), font_axis_tag('S', 'V', 'G', ' ')};
+    for (auto table : color_tables) {
+        Owned<cf::CFDataRef> data(ct::CTFontCopyTable(face.font.get(), table, ct::kCTFontTableOptionNoOptions));
+        if (data) {
+            face.color_capable = true;
+            break;
+        }
+    }
     face.size = size;
     face.limits = limits;
     face.ascent = ct::CTFontGetAscent(face.font.get());
