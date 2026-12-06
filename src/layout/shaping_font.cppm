@@ -27,7 +27,7 @@ struct AndroidShapeCharacter {
 };
 
 auto shape_latin(Font &font, slice<AndroidShapeCharacter> characters, ref<str> language, bool ligatures)
-    -> Result<Vec<ShapedGlyph>, TextError>;
+    -> Result<TextBuffer<ShapedGlyph>, TextError>;
 #else
 namespace hb = ffi::harfbuzz;
 constexpr int shape_scale = 1024;
@@ -82,7 +82,7 @@ auto prepare_shaper(Font &font) -> Result<hb::Font, TextError> {
     hb::hb_font_set_scale(design.get(), scale, scale);
     auto coordinates = rstd_try(font.native.current_variations());
     if (!coordinates.is_empty()) {
-        Vec<hb::hb_variation_t> variations;
+        TextBuffer<hb::hb_variation_t> variations(font.allocator.clone());
         variations.reserve(coordinates.len());
         for (auto coordinate : coordinates)
             variations.push({coordinate.tag, static_cast<float>(coordinate.value)});
@@ -101,8 +101,8 @@ auto prepare_shaper(Font &font) -> Result<hb::Font, TextError> {
 }
 
 auto shape_latin(Font &font, ref<str> text, ref<str> language, bool ligatures)
-    -> Result<Vec<ShapedGlyph>, TextError> {
-    Vec<ShapedGlyph> result;
+    -> Result<TextBuffer<ShapedGlyph>, TextError> {
+    TextBuffer<ShapedGlyph> result(font.allocator.clone());
     if (text->is_empty()) return Ok(rstd::move(result));
     const auto length = text->len();
     if (length > usize(font.limits.text_bytes) || length > usize(INT_MAX) ||

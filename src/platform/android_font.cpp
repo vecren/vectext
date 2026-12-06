@@ -4,6 +4,7 @@ module;
 #include <string.h>
 
 module vectext;
+import :types;
 import :platform.android;
 import :platform.android_runtime;
 import :platform.android.sfnt;
@@ -188,7 +189,7 @@ auto build_typeface(JNIEnv *env, const Api &api, jobject font) -> jobject {
 }
 } // namespace
 
-auto parse_source(Config &, Vec<u8> bytes, Index index, ref<str> path)
+auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str> path)
     -> Result<SourceData, TextError> {
     if (index > 0x7fff'ffff || bytes.len().to_primitive() > 0x7fff'ffff)
         return Err(TextError::Limit);
@@ -336,12 +337,12 @@ auto Face::measure(Index glyph) -> Result<GlyphMetrics, TextError> {
     return result;
 }
 
-auto Face::outline(Index glyph) const -> Result<GlyphOutline, TextError> {
+auto Face::outline(Index glyph, const TextAllocator &) const -> Result<GlyphOutline, TextError> {
     return Err(glyph < source_->metadata.glyph_count ? TextError::Unsupported
                                                      : TextError::InvalidIndex);
 }
 
-auto Face::rasterize(Index glyph, Scalar scale) -> Result<GlyphBitmap, TextError> {
+auto Face::rasterize(Index glyph, Scalar scale, const TextAllocator &allocator) -> Result<GlyphBitmap, TextError> {
     const auto size = size_ * scale;
     if (!finite(size) || size <= 0 || size > __FLT_MAX__)
         return Err(TextError::Limit);
@@ -397,7 +398,7 @@ auto Face::rasterize(Index glyph, Scalar scale) -> Result<GlyphBitmap, TextError
         info.format != ANDROID_BITMAP_FORMAT_A_8 || info.width != Index(width) ||
         info.height != Index(height) || info.stride < info.width)
         return Err(TextError::Raster);
-    Vec<unsigned char> coverage;
+    TextBuffer<unsigned char> coverage(allocator.clone());
     coverage.resize(usize(info.width) * usize(info.height), 0);
     void *pixels{};
     if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS)

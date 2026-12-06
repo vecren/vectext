@@ -12,10 +12,16 @@ struct UnicodeVersion { Index major{}, minor{}, update{}, patch{}; };
 class TextBoundaries {
     struct Data {
         Serial id{new_identity()};
-        String text;
-        Vec<Index> graphemes;
-        Vec<TextWord> words;
-        explicit Data(ref<str> text) : text(String::make(text)) {}
+        TextBuffer<u8> text;
+        TextBuffer<Index> graphemes;
+        TextBuffer<TextWord> words;
+        Data(ref<str> value, const TextAllocator &allocator)
+            : text(allocator.clone()), graphemes(allocator.clone()), words(allocator.clone()) {
+            text.extend_from_slice(value->as_bytes());
+        }
+        auto as_str() const -> ref<str> {
+            [[unsafe]] { return rstd::str_::from_utf8_unchecked(text.as_slice()); }
+        }
     };
     Option<rstd::sync::Arc<Data>> data_;
     explicit TextBoundaries(rstd::sync::Arc<Data> data) : data_(Some(rstd::move(data))) {}
@@ -34,12 +40,12 @@ class TextBoundaries {
     }
     TextBoundaries(TextBoundaries &&) = default;
     auto operator=(TextBoundaries &&) -> TextBoundaries & = default;
-    static auto create(ref<str>) -> Result<TextBoundaries, TextError>;
+    static auto create(ref<str>, TextAllocator allocator = {}) -> Result<TextBoundaries, TextError>;
     static auto unicode_version() -> UnicodeVersion;
     auto present() const -> bool { return data_.is_some(); }
     auto identity() const -> Serial { return present() ? (*data_)->id : 0; }
     auto operator==(const TextBoundaries &other) const -> bool { return identity() == other.identity(); }
-    auto text() const -> ref<str> { return present() ? (*data_)->text.as_str() : ""_str; }
+    auto text() const -> ref<str> { return present() ? (*data_)->as_str() : ""_str; }
     auto graphemes() const -> slice<Index> { return present() ? (*data_)->graphemes.as_slice() : slice<Index>{}; }
     auto words() const -> slice<TextWord> { return present() ? (*data_)->words.as_slice() : slice<TextWord>{}; }
     auto contains(Index index) const -> bool {

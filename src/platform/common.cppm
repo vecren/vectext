@@ -14,6 +14,8 @@ struct GlyphOutlineBuilder {
     Option<TextError> error;
     bool open{};
 
+    explicit GlyphOutlineBuilder(const TextAllocator &allocator) : outline{TextBuffer<GlyphOutlineCommand>(allocator.clone())} {}
+
     void push(GlyphOutlineCommand command) {
         if (error) return;
         if (outline.commands.len() >= usize(65536)) {

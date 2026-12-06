@@ -2,6 +2,7 @@ module vectext:platform.fontconfig;
 import :font;
 import :platform.common;
 import :platform.freetype;
+import :types;
 import vectext.ffi.fontconfig;
 import vectext.ffi.freetype;
 using namespace rstd::prelude;
@@ -13,7 +14,7 @@ using Pattern = fc::Pattern;
 using FontSet = fc::FontSet;
 using Face = freetype::Face;
 struct SourceData {
-    Vec<u8> bytes;
+    TextBuffer<u8> bytes;
     Index index{};
     String name;
     Pattern pattern;
@@ -37,7 +38,7 @@ auto make_config(bool system, ref<str> path_text) -> Result<Config, TextError> {
     return Ok(rstd::move(result));
 }
 
-auto parse_source(Config &, Vec<u8> bytes, Index index, ref<str> path)
+auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str> path)
     -> Result<SourceData, TextError> {
     ft::Library library;
     ft::Face face;

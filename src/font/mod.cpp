@@ -3,12 +3,13 @@ import :font.state;
 import :font.collection;
 import :layout.build;
 import :font.raster;
+import :types;
 using namespace rstd::prelude;
 namespace vectext {
 struct FontCollection::Impl {
     Collection state;
-    explicit Impl(FontCollectionOptions options)
-        : state(options.system_fonts, String::make(options.config_file), options.limits) {}
+    Impl(FontCollectionOptions options, TextAllocator allocator)
+        : state(options.system_fonts, String::make(options.config_file), options.limits, rstd::move(allocator)) {}
 };
 FontCollection::FontCollection(rstd::sync::Arc<Impl> impl) : impl_(rstd::move(impl)) {}
 FontCollection::FontCollection(const FontCollection &other) : impl_(other.impl_.clone()) {}
@@ -20,7 +21,7 @@ auto FontCollection::operator=(const FontCollection &other) -> FontCollection & 
     return *this;
 }
 auto FontCollection::operator=(FontCollection &&) -> FontCollection & = default;
-auto FontCollection::create(FontCollectionOptions options) -> Result<FontCollection, TextError> {
+auto FontCollection::create(FontCollectionOptions options, TextAllocator allocator) -> Result<FontCollection, TextError> {
     if (options.config_file->len() > usize(4096))
         return Err(TextError::Limit);
     if (rstd::str_::from_utf8(options.config_file->as_bytes()).is_err())
@@ -37,7 +38,7 @@ auto FontCollection::create(FontCollectionOptions options) -> Result<FontCollect
         limits.font_instances > 16384 || limits.font_bytes > 1073741824 ||
         limits.bitmap_extent > 65536 || limits.bitmap_bytes > 1073741824)
         return Err(TextError::Limit);
-    auto impl = Arc<Impl>::make(options);
+    auto impl = Arc<Impl>::make_in(allocator.clone(), options, rstd::move(allocator));
     auto config = impl->state.make_config();
     if (config.is_err())
         return Err(config.unwrap_err());
@@ -58,8 +59,7 @@ auto FontCollection::register_font(slice<unsigned char> bytes, Index face_index,
     if(metrics.is_some() && !metrics->valid())return Err(TextError::InvalidValue);
     if (bytes.len().to_primitive() > state.limits.font_bytes - state.source_bytes())
         return Err(TextError::Limit);
-    Vec<u8> owned;
-    owned.reserve(bytes.len());
+    auto owned = TextBuffer<u8>::with_capacity_in(bytes.len(), state.allocator.clone());
     for (auto byte : bytes)
         owned.push(u8(byte));
     auto added = add_source(state, rstd::move(owned), face_index, String(), true);
@@ -106,8 +106,9 @@ auto FontCollection::stats() const -> FontStats {
     return stats;
 }
 auto FontCollection::revision() const -> Serial { return stats().revision; }
-SystemTextService::SystemTextService() {
-    auto result = FontCollection::create();
+SystemTextService::SystemTextService() : SystemTextService(TextAllocator {}) {}
+SystemTextService::SystemTextService(TextAllocator allocator) {
+    auto result = FontCollection::create({}, rstd::move(allocator));
     if (result.is_err())
         initialization_error_ = result.unwrap_err();
     else
@@ -130,8 +131,9 @@ auto SystemTextService::layout(TextRequest request) -> Result<TextLayout, TextEr
         result.data.fonts.push(
             FontInstance(font->id, font->source->data.name.clone(),
                          Box<FontRasterizer>::from_raw(
-                             rstd::move(rasterizer).into_raw().template cast<FontRasterizer>())));
+                             rstd::move(rasterizer).into_raw().template cast<FontRasterizer>()),
+                         state.allocator.clone()));
     }
-    return TextLayout::create(rstd::move(result.data));
+    return TextLayout::from_boundaries(rstd::move(result.data), state.allocator.clone());
 }
 } // namespace vectext

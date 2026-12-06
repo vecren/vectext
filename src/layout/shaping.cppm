@@ -5,6 +5,7 @@ module vectext:layout.shaping;
 import :font.state;
 import :layout;
 import :layout.shaping_font;
+import :types;
 import liunicode;
 
 using namespace rstd::prelude;
@@ -28,8 +29,8 @@ struct LayoutGlyph {
 };
 
 struct ShapedText {
-    Vec<Character> characters;
-    Vec<LayoutGlyph> glyphs;
+    TextBuffer<Character> characters;
+    TextBuffer<LayoutGlyph> glyphs;
 };
 
 inline void unite(Rect &target, Rect other) {
@@ -61,7 +62,7 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
     const auto begin = source[usize(start)].begin;
     const auto length = source[usize(end - 1)].end - begin;
 #if __is_target_environment(android)
-    Vec<AndroidShapeCharacter> characters;
+    TextBuffer<AndroidShapeCharacter> characters(font.allocator.clone());
     characters.reserve(usize(end - start));
     for (Index i = start; i < end; ++i) {
         const auto &character = source[usize(i)];
@@ -82,8 +83,8 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
         return Ok(false);
     if (output.glyphs.len() + glyphs.len() > usize(limit)) return Err(TextError::Limit);
 
-    Vec<Character> clusters;
-    Vec<LayoutGlyph> placements;
+    TextBuffer<Character> clusters(font.allocator.clone());
+    TextBuffer<LayoutGlyph> placements(font.allocator.clone());
     placements.reserve(glyphs.len());
     auto at = start;
     for (usize first{}; first < glyphs.len();) {
@@ -136,9 +137,9 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
     return Ok(true);
 }
 
-auto shape_characters(slice<Character> source, const TextRequest &request, const Vec<Arc<Font>> &fonts,
-                      Scalar tracking, Index limit) -> Result<ShapedText, TextError> {
-    ShapedText output;
+auto shape_characters(slice<Character> source, const TextRequest &request, slice<Arc<Font>> fonts,
+                      Scalar tracking, Index limit, const TextAllocator &allocator) -> Result<ShapedText, TextError> {
+    ShapedText output{TextBuffer<Character>(allocator.clone()), TextBuffer<LayoutGlyph>(allocator.clone())};
     output.characters.reserve(source.len());
     const auto count = Index(source.len().to_primitive());
     auto eligible = [&](const Character &c) {

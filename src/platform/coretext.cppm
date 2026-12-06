@@ -2,6 +2,7 @@ module vectext:platform.coretext;
 import :font;
 import :layout;
 import :platform.common;
+import :types;
 import vectext.ffi.owner;
 import vectext.ffi.corefoundation;
 import vectext.ffi.coretext;
@@ -41,7 +42,7 @@ auto retain(ct::CTFontDescriptorRef value) -> Pattern {
     return Pattern(static_cast<ct::CTFontDescriptorRef>(cf::CFRetain(value)));
 }
 struct SourceData {
-    Vec<u8> bytes;
+    TextBuffer<u8> bytes;
     Index index{};
     String name, family;
     unsigned traits{};
@@ -60,7 +61,7 @@ auto source_metadata(SourceData &source) -> Result<empty, TextError> {
     return Ok(empty{});
 }
 struct Config;
-auto parse_source(Config &, Vec<u8> bytes, Index index, ref<str>) -> Result<SourceData, TextError> {
+auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str>) -> Result<SourceData, TextError> {
     SourceData source;
     source.bytes = rstd::move(bytes);
     source.index = index;
@@ -258,7 +259,7 @@ struct Face {
         if (metrics->ink.width > 0 && metrics->ink.height > 0) return Err(TextError::Unsupported);
         return Ok(empty{});
     }
-    auto outline(Index index) -> Result<GlyphOutline, TextError> {
+    auto outline(Index index, const TextAllocator &allocator) -> Result<GlyphOutline, TextError> {
         if (index >= ct::CTFontGetGlyphCount(font.get())) return Err(TextError::InvalidIndex);
         ffi::Owner<rstd::mtp::rm_ptr<cg::CGPathRef>, cg::CGPathRelease> path(
             ct::CTFontCreatePathForGlyph(font.get(), static_cast<cg::CGGlyph>(index), nullptr));
@@ -267,7 +268,7 @@ struct Face {
             if (status.is_err()) return Err(status.unwrap_err());
             return Ok(GlyphOutline{});
         }
-        GlyphOutlineBuilder builder;
+        GlyphOutlineBuilder builder(allocator);
         cg::CGPathApply(path.get(), &builder, [](void *data, const cg::CGPathElement *element) {
             auto &output = *static_cast<GlyphOutlineBuilder *>(data);
             auto point = [element](unsigned index) {
@@ -284,7 +285,7 @@ struct Face {
         });
         return builder.finish();
     }
-    auto rasterize(Index index, Scalar scale) -> Result<GlyphBitmap, TextError> {
+    auto rasterize(Index index, Scalar scale, const TextAllocator &allocator) -> Result<GlyphBitmap, TextError> {
         if (index >= ct::CTFontGetGlyphCount(font.get()))
             return Err(TextError::InvalidIndex);
         auto transform = cg::CGAffineTransformMakeScale(scale, scale);
@@ -307,7 +308,8 @@ struct Face {
             width * height > limits.bitmap_bytes)
             return Err(TextError::Limit);
         GlyphBitmap result{
-            static_cast<Index>(width), static_cast<Index>(height), {left, -top}, scale, {}};
+            static_cast<Index>(width), static_cast<Index>(height), {left, -top}, scale,
+            TextBuffer<unsigned char>(allocator.clone())};
         if (!result.width || !result.height)
             return Ok(rstd::move(result));
         result.coverage.resize(usize(result.width) * usize(result.height), 0);

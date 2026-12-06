@@ -1,6 +1,7 @@
 module vectext:font.synthesis;
 import :font.types;
 import :layout;
+import :types;
 using namespace rstd::prelude;
 namespace vectext {
 auto embolden_bitmap(GlyphBitmap bitmap, Scalar strength, TextLimits limits) -> Result<GlyphBitmap,TextError> {
@@ -11,8 +12,10 @@ auto embolden_bitmap(GlyphBitmap bitmap, Scalar strength, TextLimits limits) -> 
     auto width=Serial(bitmap.width)+extra, height=Serial(bitmap.height)+extra;
     if (width > limits.bitmap_extent || height > limits.bitmap_extent || width*height > limits.bitmap_bytes) return Err(TextError::Limit);
     auto radius=static_cast<Index>(__builtin_floor(amount)); auto fraction=amount-radius;
-    auto filter=[radius,fraction](Index length,Index total,auto read,auto write) {
-        Vec<Index> queue; queue.reserve(usize(length)); usize first{};
+    const auto &allocator = bitmap.coverage.allocator();
+    TextBuffer<Index> queue(allocator.clone());
+    auto filter=[radius,fraction,&queue](Index length,Index total,auto read,auto write) {
+        queue.clear(); queue.reserve(usize(length)); usize first{};
         for (Index i{};i<total;++i) {
             if (i < length) {
                 auto value=read(i);
@@ -28,7 +31,7 @@ auto embolden_bitmap(GlyphBitmap bitmap, Scalar strength, TextLimits limits) -> 
             write(i,static_cast<unsigned char>(value));
         }
     };
-    Vec<unsigned char> horizontal, pixels;
+    TextBuffer<unsigned char> horizontal(allocator.clone()), pixels(allocator.clone());
     horizontal.resize(usize(width*bitmap.height),0); pixels.resize(usize(width*height),0);
     auto target_width=static_cast<Index>(width), target_height=static_cast<Index>(height);
     for (Index y{};y<bitmap.height;++y)

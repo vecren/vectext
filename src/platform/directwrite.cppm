@@ -2,6 +2,7 @@ module vectext:platform.directwrite;
 import :font;
 import :layout;
 import :platform.common;
+import :types;
 import vectext.ffi.directwrite;
 using namespace rstd::prelude;
 using namespace rstd::literals;
@@ -25,8 +26,8 @@ struct MemoryLoader {
     }
 };
 struct FontBytes final : dw::RefCounted<dw::IUnknown, FontBytes> {
-    Vec<u8> bytes;
-    explicit FontBytes(Vec<u8> data) : bytes(rstd::move(data)) {}
+    TextBuffer<u8> bytes;
+    explicit FontBytes(TextBuffer<u8> data) : bytes(rstd::move(data)) {}
 };
 struct SourceData {
     Option<Arc<Context>> context;
@@ -135,7 +136,7 @@ auto make_config(bool system, ref<str> path) -> Result<Config, TextError> {
     result.context = Some(rstd::move(context));
     return Ok(rstd::move(result));
 }
-auto parse_source(Config &config, Vec<u8> bytes, Index index, ref<str>)
+auto parse_source(Config &config, TextBuffer<u8> bytes, Index index, ref<str>)
     -> Result<SourceData, TextError> {
     SourceData result;
     result.context = Some(config.context->clone());
@@ -283,6 +284,7 @@ auto system_match(Config &config, TextRequest request, Index cp) -> Result<Match
 }
 struct OutlineGeometry final : dw::RefCounted<dw::IDWriteGeometrySink, OutlineGeometry> {
     GlyphOutlineBuilder path;
+    explicit OutlineGeometry(const TextAllocator &allocator) : path(allocator) {}
 
     void __stdcall SetFillMode(dw::D2D1_FILL_MODE) override {}
     void __stdcall SetSegmentFlags(dw::D2D1_PATH_SEGMENT) override {}
@@ -369,10 +371,10 @@ struct Face {
              (Scalar(metrics.advanceHeight) - metrics.topSideBearing - metrics.bottomSideBearing) *
                  factor}});
     }
-    auto outline(Index index) -> Result<GlyphOutline, TextError> {
+    auto outline(Index index, const TextAllocator &allocator) -> Result<GlyphOutline, TextError> {
         if (index >= font->GetGlyphCount()) return Err(TextError::InvalidIndex);
         auto glyph = static_cast<unsigned short>(index);
-        dw::Owned<OutlineGeometry> sink(new OutlineGeometry);
+        dw::Owned<OutlineGeometry> sink(new OutlineGeometry(allocator));
         if (font->GetGlyphRunOutline(static_cast<float>(size), &glyph, nullptr, nullptr,
                                      1, false, false, sink.get()) < 0)
             return Err(TextError::Unsupported);
@@ -383,7 +385,7 @@ struct Face {
         }
         return sink->path.finish();
     }
-    auto rasterize(Index index, Scalar scale) -> Result<GlyphBitmap, TextError> {
+    auto rasterize(Index index, Scalar scale, const TextAllocator &allocator) -> Result<GlyphBitmap, TextError> {
         if (index >= font->GetGlyphCount())
             return Err(TextError::InvalidIndex);
         Scalar em = size * scale;
@@ -446,7 +448,7 @@ struct Face {
                            static_cast<Index>(height),
                            {Scalar(bounds.left), Scalar(bounds.top)},
                            scale,
-                           {}};
+                           TextBuffer<unsigned char>(allocator.clone())};
         result.coverage.resize(usize(width * height), 0);
         if (analysis->CreateAlphaTexture(dw::DWRITE_TEXTURE_ALIASED_1x1, &bounds,
                                          result.coverage.as_mut_slice().as_raw_ptr(),

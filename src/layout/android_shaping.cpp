@@ -276,8 +276,8 @@ auto map_glyphs(AndroidShaper &shaper, slice<AndroidShapeRange> ranges,
 } // namespace
 
 auto shape_latin(Font &font, slice<AndroidShapeCharacter> characters, ref<str> language,
-                 bool ligatures) -> Result<Vec<ShapedGlyph>, TextError> {
-    Vec<ShapedGlyph> result;
+                 bool ligatures) -> Result<TextBuffer<ShapedGlyph>, TextError> {
+    TextBuffer<ShapedGlyph> result(font.allocator.clone());
     if (characters.is_empty() || !font.size)
         return Ok(rstd::move(result));
     auto guard = font.mutex.lock().unwrap();
@@ -288,8 +288,8 @@ auto shape_latin(Font &font, slice<AndroidShapeCharacter> characters, ref<str> l
     if (!frame)
         return Err(TextError::Font);
 
-    Vec<jchar> text;
-    Vec<AndroidShapeRange> graphemes;
+    TextBuffer<jchar> text(font.allocator.clone());
+    TextBuffer<AndroidShapeRange> graphemes(font.allocator.clone());
     bool begins = true;
     for (const auto &character : characters) {
         if (begins)
@@ -310,7 +310,7 @@ auto shape_latin(Font &font, slice<AndroidShapeCharacter> characters, ref<str> l
     if (!shaper.prepare(font, text.as_slice(), language, ligatures))
         return Err(TextError::Font);
     const auto values = rstd_try(shaper.measure());
-    Vec<AndroidShapeRange> ranges;
+    TextBuffer<AndroidShapeRange> ranges(font.allocator.clone());
     for (usize i{}; i < graphemes.len(); ++i) {
         auto grapheme = graphemes[i];
         const auto end = i + usize(1) < graphemes.len() ? graphemes[i + usize(1)].first : length;

@@ -15,7 +15,7 @@ using namespace rstd::prelude;
 namespace vectext {
 struct BuiltLayout {
     TextLayoutData data;
-    Vec<Arc<Font>> fonts;
+    TextBuffer<Arc<Font>> fonts;
 };
 inline auto exceeds_width(Scalar width, Scalar limit) -> bool {
     // Layout can lose a few bits when an exact-fit width is recovered after adding padding.
@@ -77,14 +77,14 @@ auto validate(TextRequest request, TextLimits limits) -> Result<empty, TextError
 }
 struct PreparedText {
     String text;
-    Vec<Character> characters;
+    TextBuffer<Character> characters;
     TextBoundaries boundaries;
 };
-auto prepare_text(TextRequest request,TextLimits limits) -> Result<PreparedText,TextError> {
+auto prepare_text(TextRequest request, TextLimits limits, const TextAllocator &allocator) -> Result<PreparedText, TextError> {
     auto input = request.bytes.is_some() ? *request.bytes : request.text->as_bytes();
     if (input.len() > usize(limits.text_bytes))
         return Err(TextError::Limit);
-    Vec<Character> chars;
+    TextBuffer<Character> chars(allocator.clone());
     String normalized;
     for (usize offset{}; offset < input.len();) {
         auto b = input[offset].to_primitive();
@@ -146,7 +146,7 @@ auto prepare_text(TextRequest request,TextLimits limits) -> Result<PreparedText,
     if (request.boundaries) {
         boundaries = *request.boundaries;
     } else {
-        auto result = TextBoundaries::create(request.text);
+        auto result = TextBoundaries::create(request.text, allocator.clone());
         if (result.is_err())
             return Err(result.unwrap_err());
         boundaries = rstd::move(result).unwrap();
@@ -170,7 +170,7 @@ auto prepare_text(TextRequest request,TextLimits limits) -> Result<PreparedText,
                     positions[position] == character.end;
             }
         } else {
-            Vec<unsigned> points;
+            TextBuffer<unsigned> points(allocator.clone());
             points.reserve(chars.len());
             for (const auto &character : chars)
                 points.push(unsigned(character.code));
@@ -186,7 +186,8 @@ auto prepare_text(TextRequest request,TextLimits limits) -> Result<PreparedText,
     return Ok(PreparedText{rstd::move(normalized), rstd::move(chars), rstd::move(boundaries)});
 }
 auto build_prepared(Collection &collection,TextRequest request,const PreparedText &text) -> Result<BuiltLayout,TextError> {
-    request.text=text.text.as_str();auto chars=Vec<Character>::from(text.characters.as_slice());
+    request.text = text.text.as_str();
+    auto chars = text.characters.clone();
     auto spacing = request.spacing.resolve(request.size, request.character_spacing);
     if (spacing.is_err()) return Err(spacing.unwrap_err());
     auto tracking = spacing.unwrap();
@@ -195,14 +196,19 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
     if (matched.is_err())
         return Err(matched.unwrap_err());
     auto fonts = rstd::move(matched).unwrap();
-    auto queries = Box<Queries>::make();
+    const auto &allocator = collection.allocator;
+    auto queries = Box<Queries>::make(allocator);
     auto *query = queries.as_mut_ptr().as_raw_ptr();
     BuiltLayout result{
-        TextLayoutData{.text = String::make(request.text),
+        TextLayoutData{.fonts = TextBuffer<FontInstance>(allocator.clone()),
+                       .glyphs = TextBuffer<TextGlyph>(allocator.clone()),
+                       .lines = TextBuffer<TextLine>(allocator.clone()),
                        .queries = Box<TextQueries>::from_raw(
-                           rstd::move(queries).into_raw().template cast<TextQueries>())},
-        {}};
-    result.data.boundaries = text.boundaries;
+                           rstd::move(queries).into_raw().template cast<TextQueries>()),
+                       .runs = TextBuffer<TextRun>(allocator.clone()),
+                       .boundaries = text.boundaries,
+                       .inline_boxes = TextBuffer<TextInlineBox>(allocator.clone())},
+        TextBuffer<Arc<Font>>(allocator.clone())};
     result.data.inline_objects = request.inline_objects;
     result.data.font_spans = request.font_spans;
     result.data.character_spacing = request.character_spacing;
@@ -288,7 +294,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
         character.source_end = source_index;
     }
     const auto source = rstd::move(chars);
-    auto shaped = shape_characters(source.as_slice(), request, result.fonts, tracking, collection.limits.glyphs);
+    auto shaped = shape_characters(source.as_slice(), request, result.fonts.as_slice(), tracking, collection.limits.glyphs, allocator);
     if (shaped.is_err()) return Err(shaped.unwrap_err());
     auto layout = rstd::move(shaped).unwrap();
     chars = rstd::move(layout.characters);
@@ -309,7 +315,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
         const auto first = chars[begin].source_begin;
         const auto last = chars[end - usize(1)].source_end;
         const auto inputs = slice<Character>::from_raw_parts(source.as_slice().as_raw_ptr() + first, usize(last - first));
-        return shape_characters(inputs, request, result.fonts, tracking, collection.limits.glyphs);
+        return shape_characters(inputs, request, result.fonts.as_slice(), tracking, collection.limits.glyphs, allocator);
     };
     auto trimmable = [&chars](usize index) {
         const auto &character = chars[index];
@@ -323,6 +329,8 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
     Index byte_start{};
     Scalar y{};
     bool finished{};
+    TextBuffer<Scalar> complete_widths(allocator.clone());
+    TextBuffer<Character> visible(allocator.clone());
     while (!finished) {
         usize end = start, last_break = start;
         Scalar width{};
@@ -373,7 +381,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             }
         };
         trim_line();
-        Vec<Scalar> complete_widths;
+        complete_widths.clear();
         ShapedText reshaped;
         bool have_reshaped{};
         // Kerning or contextual substitution can change the measured width at an actual line edge.
@@ -422,7 +430,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             have_reshaped = false;
         }
         const auto &placed = have_reshaped ? reshaped.glyphs : layout.glyphs;
-        Vec<Character> visible;
+        visible.clear();
         if (have_reshaped)
             visible = rstd::move(reshaped.characters);
         else
@@ -641,7 +649,8 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
     return Ok(rstd::move(result));
 }
 auto build_layout(Collection &collection,TextRequest request) -> Result<BuiltLayout,TextError> {
-    auto prepared=prepare_text(request,collection.limits);if(prepared.is_err())return Err(prepared.unwrap_err());
+    auto prepared = prepare_text(request, collection.limits, collection.allocator);
+    if (prepared.is_err()) return Err(prepared.unwrap_err());
     if(request.auto_size.is_none())return build_prepared(collection,request,*prepared);
     auto range=*request.auto_size;request.auto_size=None();
     auto fits=[&](const BuiltLayout &value){

@@ -336,7 +336,7 @@ struct GlyphBitmap {
     Index width{}, height{};
     Point origin;
     Scalar scale{1};
-    Vec<unsigned char> coverage;
+    TextBuffer<unsigned char> coverage;
 };
 enum class GlyphColor { Monochrome, Color, Unsupported };
 struct ColorGlyphBitmap {
@@ -344,7 +344,7 @@ struct ColorGlyphBitmap {
     Point origin;
     Scalar scale{1};
     // Tightly packed, top-down RGBA8 in linear sRGB, with premultiplied alpha.
-    Vec<unsigned char> rgba;
+    TextBuffer<unsigned char> rgba;
 };
 enum class GlyphOutlineVerb { Move, Line, Quadratic, Cubic, Close };
 struct GlyphOutlineCommand {
@@ -352,7 +352,7 @@ struct GlyphOutlineCommand {
     Point end, control1, control2;
 };
 struct GlyphOutline {
-    Vec<GlyphOutlineCommand> commands;
+    TextBuffer<GlyphOutlineCommand> commands;
 };
 struct FontRasterizer {
     virtual ~FontRasterizer() = default;
@@ -386,8 +386,8 @@ class FontInstance {
     rstd::sync::Arc<Data> data_;
 
     friend class SystemTextService;
-    FontInstance(Serial id, String name, Box<FontRasterizer> rasterizer)
-        : data_(rstd::sync::Arc<Data>::make(id, rstd::move(name), rstd::move(rasterizer))) {}
+    FontInstance(Serial id, String name, Box<FontRasterizer> rasterizer, TextAllocator allocator)
+        : data_(rstd::sync::Arc<Data>::make_in(rstd::move(allocator), id, rstd::move(name), rstd::move(rasterizer))) {}
 
   public:
     FontInstance(String name, Box<FontRasterizer> rasterizer)
@@ -484,16 +484,16 @@ struct TextLayoutData {
     Rect logical, ink;
     Scalar baseline{};
     Index missing_glyphs{};
-    Vec<FontInstance> fonts;
-    Vec<TextGlyph> glyphs;
-    Vec<TextLine> lines;
+    TextBuffer<FontInstance> fonts;
+    TextBuffer<TextGlyph> glyphs;
+    TextBuffer<TextLine> lines;
     Box<TextQueries> queries;
-    Vec<TextRun> runs;
+    TextBuffer<TextRun> runs;
     Serial revision{};
     Option<TextRange> hidden;
     TextBoundaries boundaries;
     TextInlineObjects inline_objects;
-    Vec<TextInlineBox> inline_boxes;
+    TextBuffer<TextInlineBox> inline_boxes;
     TextFontSpans font_spans;
     Scalar character_spacing{};
     TextSpacing spacing;
@@ -512,8 +512,8 @@ class TextLayout {
         explicit Data(TextLayoutData value) : value(rstd::move(value)) {}
     };
     rstd::sync::Arc<Data> data_;
-    explicit TextLayout(TextLayoutData data)
-        : data_(rstd::sync::Arc<Data>::make(rstd::move(data))) {}
+    explicit TextLayout(TextLayoutData data, TextAllocator allocator)
+        : data_(rstd::sync::Arc<Data>::make_in(rstd::move(allocator), rstd::move(data))) {}
 
   public:
     TextLayout(const TextLayout &other) : data_(other.data_.clone()) {}
@@ -524,15 +524,23 @@ class TextLayout {
     }
     TextLayout(TextLayout &&) = default;
     auto operator=(TextLayout &&) -> TextLayout & = default;
-    static auto create(TextLayoutData data) -> Result<TextLayout, TextError> {
+    static auto create(TextLayoutData data, TextAllocator allocator = {}) -> Result<TextLayout, TextError> {
         if (data.boundaries.present()) {
             if (data.boundaries.text() != data.text.as_str()) return Err(TextError::InvalidValue);
         } else {
-            auto boundaries = TextBoundaries::create(data.text.as_str());
+            auto boundaries = TextBoundaries::create(data.text.as_str(), allocator.clone());
             if (boundaries.is_err()) return Err(boundaries.unwrap_err());
             data.boundaries = rstd::move(boundaries).unwrap();
         }
-        auto bytes = data.text.as_str()->len().to_primitive();
+        data.text = {};
+        return from_boundaries(rstd::move(data), rstd::move(allocator));
+    }
+  private:
+    friend class SystemTextService;
+    static auto from_boundaries(TextLayoutData data, TextAllocator allocator) -> Result<TextLayout, TextError> {
+        if (!data.boundaries.present()) return Err(TextError::InvalidValue);
+        auto text = data.boundaries.text();
+        auto bytes = text->len().to_primitive();
         if (!data.logical.valid() || !data.ink.valid() || !finite(data.baseline) || !finite(data.character_spacing) || !data.spacing.valid() ||
             (data.resolved_spacing.is_some() && !finite(*data.resolved_spacing)) ||
             (data.spacing != TextSpacing{} && data.resolved_spacing.is_none()) ||
@@ -543,7 +551,6 @@ class TextLayout {
             !valid_hinting(data.hinting) ||
             data.lines.is_empty())
             return Err(TextError::InvalidValue);
-        auto text = data.text.as_str();
         if (!data.inline_objects.matches(text) || !data.font_spans.matches(text) || !data.line_breaks.matches(text)) return Err(TextError::InvalidValue);
         if (data.hidden.is_some() &&
             (data.hidden->start > data.hidden->end || data.hidden->end != bytes ||
@@ -627,10 +634,11 @@ class TextLayout {
                 return Err(TextError::InvalidValue);
         }
         if (box_index != data.inline_boxes.len()) return Err(TextError::InvalidValue);
-        return Ok(TextLayout(rstd::move(data)));
+        return Ok(TextLayout(rstd::move(data), rstd::move(allocator)));
     }
+  public:
     auto id() const -> Serial { return data_->id; }
-    auto text() const -> ref<str> { return data_->value.text.as_str(); }
+    auto text() const -> ref<str> { return data_->value.boundaries.text(); }
     auto logical_bounds() const -> Rect { return data_->value.logical; }
     // Font extents retain interline spacing, without leading after the last line.
     auto typographic_bounds() const -> Rect {

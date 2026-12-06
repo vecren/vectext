@@ -2,6 +2,7 @@ module vectext;
 import :font.collection.android;
 import :font.collection.common;
 import :platform.android;
+import :types;
 
 namespace vectext {
 using namespace rstd::prelude;
@@ -101,7 +102,7 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold,
             auto length = metadata->len().to_primitive();
             if (length > c.limits.font_bytes - c.source_bytes())
                 return Err(TextError::Limit);
-            Vec<u8> bytes;
+            TextBuffer<u8> bytes(c.allocator.clone());
             bytes.resize(usize(length), u8());
             if (input.read_exact_at(bytes.as_mut_slice().as_mut_ref(), u64()).is_err())
                 return Err(TextError::Font);

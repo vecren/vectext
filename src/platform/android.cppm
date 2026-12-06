@@ -6,6 +6,7 @@ import :font;
 import :platform.common;
 import :platform.android_runtime;
 import :platform.android.sfnt;
+import :types;
 
 namespace vectext::android {
 using namespace rstd::prelude;
@@ -46,14 +47,14 @@ class Face {
         return has_color_glyphs() ? GlyphColor::Unsupported : GlyphColor::Monochrome;
     }
     auto measure(Index glyph) -> Result<GlyphMetrics, TextError>;
-    auto outline(Index glyph) const -> Result<GlyphOutline, TextError>;
-    auto rasterize(Index glyph, Scalar scale) -> Result<GlyphBitmap, TextError>;
+    auto outline(Index glyph, const TextAllocator &) const -> Result<GlyphOutline, TextError>;
+    auto rasterize(Index glyph, Scalar scale, const TextAllocator &) -> Result<GlyphBitmap, TextError>;
     auto java_font() const -> jobject { return font_.get(); }
     auto java_typeface() const -> jobject { return typeface_.get(); }
 };
 
 auto make_config(bool system, ref<str> path) -> Result<Config, TextError>;
-auto parse_source(Config &, Vec<u8> bytes, Index index, ref<str> path)
+auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str> path)
     -> Result<SourceData, TextError>;
 auto system_match(const Config &, TextRequest request, Index cp) -> Result<Pattern, TextError>;
 auto copy_pattern(const Pattern &pattern) -> Pattern;

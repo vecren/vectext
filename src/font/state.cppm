@@ -74,11 +74,13 @@ struct Font {
     TextLimits limits;
     Vec<FontVariation> variations;
     GlyphRasterOptions raster_defaults;
+    TextAllocator allocator;
     rstd::sync::Mutex<empty> mutex;
     Font(Arc<Source> source, Scalar size, Serial revision, TextLimits limits, bool embolden,
-         Vec<FontVariation> variations, GlyphRasterOptions raster_defaults)
+         Vec<FontVariation> variations, GlyphRasterOptions raster_defaults, TextAllocator allocator)
         : source(rstd::move(source)), size(size), embolden(embolden), revision(revision),
-          limits(limits), variations(rstd::move(variations)), raster_defaults(raster_defaults) {}
+          limits(limits), variations(rstd::move(variations)), raster_defaults(raster_defaults),
+          allocator(rstd::move(allocator)) {}
     auto initialize() -> Result<empty, TextError> {
         auto result = platform::initialize(native, source->data, size == 0 ? Scalar(1) : size, limits,
                                            variations.as_slice());
@@ -128,16 +130,16 @@ struct Font {
         -> Result<Option<ColorGlyphBitmap>, TextError> {
         if (size == 0 || !native.has_color_glyphs()) return Ok(None());
         auto guard = mutex.lock().unwrap();
-        return [=]<class Native>(Native &face) -> Result<Option<ColorGlyphBitmap>, TextError> {
-            if constexpr (requires { face.rasterize_color(glyph, scale, options); })
-                return face.rasterize_color(glyph, scale, options);
+        return [=, this]<class Native>(Native &face) -> Result<Option<ColorGlyphBitmap>, TextError> {
+            if constexpr (requires { face.rasterize_color(glyph, scale, options, allocator); })
+                return face.rasterize_color(glyph, scale, options, allocator);
             return Ok(None());
         }(native);
     }
     auto outline(Index glyph) -> Result<GlyphOutline, TextError> {
         if (size == 0) return Ok(GlyphOutline{});
         auto guard = mutex.lock().unwrap();
-        return native.outline(glyph);
+        return native.outline(glyph, allocator);
     }
     auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options = {}) -> Result<GlyphBitmap, TextError> {
         if (size == 0) return Ok(GlyphBitmap{0, 0, {}, scale, {}});
@@ -149,12 +151,12 @@ struct Font {
 #if __is_target_os(linux) && !__is_target_environment(android)
     static constexpr bool supports_raster_options = true;
     auto rasterize_native(Index glyph, Scalar scale, GlyphRasterOptions options) -> Result<GlyphBitmap, TextError> {
-        return native.rasterize(glyph, scale, options);
+        return native.rasterize(glyph, scale, options, allocator);
     }
 #else
     static constexpr bool supports_raster_options = false;
     auto rasterize_native(Index glyph, Scalar scale, GlyphRasterOptions) -> Result<GlyphBitmap, TextError> {
-        return native.rasterize(glyph, scale);
+        return native.rasterize(glyph, scale, allocator);
     }
 #endif
 };
@@ -180,18 +182,25 @@ struct Collection {
     bool system;
     String config_path;
     TextLimits limits;
+    TextAllocator allocator;
     FontStats counters{.revision = new_identity()};
     platform::Config config;
-    Vec<Arc<Source>> sources;
-    Vec<Weak<Source>> all_sources;
-    Vec<Weak<Font>> instances;
-    Vec<Arc<Font>> retained;
+    TextBuffer<Arc<Source>> sources;
+    TextBuffer<Weak<Source>> all_sources;
+    TextBuffer<Weak<Font>> instances;
+    TextBuffer<Arc<Font>> retained;
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
-    Vec<Arc<FontconfigMatch>> fontconfig_matches;
+    TextBuffer<Arc<FontconfigMatch>> fontconfig_matches;
 #endif
     rstd::sync::Mutex<empty> mutex;
-    Collection(bool system, String path, TextLimits limits)
-        : system(system), config_path(rstd::move(path)), limits(limits) {}
+    Collection(bool system, String path, TextLimits limits, TextAllocator storage)
+        : system(system), config_path(rstd::move(path)), limits(limits), allocator(rstd::move(storage)),
+          sources(allocator.clone()), all_sources(allocator.clone()), instances(allocator.clone()),
+          retained(allocator.clone())
+#if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
+          , fontconfig_matches(allocator.clone())
+#endif
+    {}
     auto source_bytes() -> Serial {
         Serial bytes{};
         for (usize i{}; i < all_sources.len();) {
@@ -258,8 +267,8 @@ struct Collection {
             if (alive >= limits.font_instances)
                 return Err(TextError::Limit);
         }
-        auto result = Arc<Font>::make(rstd::move(source), size, counters.revision, limits, embolden,
-                                     rstd::move(variations), raster_defaults);
+        auto result = Arc<Font>::make_in(allocator.clone(), rstd::move(source), size, counters.revision,
+                                        limits, embolden, rstd::move(variations), raster_defaults, allocator.clone());
         auto status = result->initialize();
         if (status.is_err())
             return Err(status.unwrap_err());

@@ -33,7 +33,7 @@ class FontCollection {
     explicit FontCollection(rstd::sync::Arc<Impl> impl);
 
   public:
-    static auto create(FontCollectionOptions options = {}) -> Result<FontCollection, TextError>;
+    static auto create(FontCollectionOptions options = {}, TextAllocator allocator = {}) -> Result<FontCollection, TextError>;
     FontCollection(const FontCollection &other);
     FontCollection(FontCollection &&);
     auto operator=(const FontCollection &other) -> FontCollection &;
@@ -54,6 +54,7 @@ class SystemTextService final : public TextService {
 
   public:
     SystemTextService();
+    explicit SystemTextService(rstd::alloc::SharedAllocator allocator);
     explicit SystemTextService(FontCollection collection);
     ~SystemTextService();
     auto layout(TextRequest request) -> Result<TextLayout, TextError> override;
