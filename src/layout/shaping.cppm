@@ -14,12 +14,12 @@ namespace vectext {
 struct Character {
     Index code{}, begin{}, end{}, font{}, glyph{};
     Index object{~Index{}};
-    Scalar advance{};
+    Scalar advance{}, tracking{};
     Scalar ascent{}, descent{};
     Rect ink;
     bool newline{}, tab{}, missing{}, synthetic{}, soft_break{}, cluster_end{};
     Index source_begin{}, source_end{}, glyph_begin{}, glyph_end{};
-    bool reshape_before{};
+    bool reshape_before{}, size_override{};
 };
 
 struct LayoutGlyph {
@@ -138,7 +138,7 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
 }
 
 auto shape_characters(slice<Character> source, const TextRequest &request, slice<Arc<Font>> fonts,
-                      Scalar tracking, Index limit, const TextAllocator &allocator) -> Result<ShapedText, TextError> {
+                      Index limit, const TextAllocator &allocator) -> Result<ShapedText, TextError> {
     ShapedText output{TextBuffer<Character>(allocator.clone()), TextBuffer<LayoutGlyph>(allocator.clone())};
     output.characters.reserve(source.len());
     const auto count = Index(source.len().to_primitive());
@@ -149,13 +149,14 @@ auto shape_characters(slice<Character> source, const TextRequest &request, slice
         const auto &first = source[usize(start)];
         Index end = start + 1;
         if (eligible(first) && (start == 0 || source[usize(start - 1)].cluster_end)) {
-            while (end < count && source[usize(end)].font == first.font && eligible(source[usize(end)]) &&
+            while (end < count && source[usize(end)].font == first.font &&
+                   source[usize(end)].tracking == first.tracking && eligible(source[usize(end)]) &&
                    !(request.line_breaks.present() && source[usize(end - 1)].soft_break))
                 ++end;
             while (end > start && !source[usize(end - 1)].cluster_end)
                 --end;
             if (end > start + 1 &&
-                rstd_try(shape_run(output, source, start, end, request, *fonts[usize(first.font)], tracking == 0,
+                rstd_try(shape_run(output, source, start, end, request, *fonts[usize(first.font)], first.tracking == 0,
                                    limit))) {
                 start = end;
                 continue;

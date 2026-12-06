@@ -156,6 +156,34 @@ TEST(VectextLayout, LimitedBreakRules) {
     auto zero = service.layout({.text = "abc"_str, .width = Some(0.0)}).unwrap();
     EXPECT_EQ(zero.lines().len(), usize(3));
 }
+
+TEST(VectextLayout, CharacterWrapUsesTheLastFittingClusterInsteadOfTheLastWordBreak) {
+    auto service = fixed_service();
+    const auto width = service.layout({.text = "a-b"_str, .wrap = TextWrap::None}).unwrap().logical_bounds().width;
+    TextRequest request{.text = "a-bbb"_str, .width = Some(width + .1)};
+    const Index preferred = 2;
+    request.line_breaks = TextLineBreaks::create(request.text, slice<Index>::from_raw_parts(&preferred, usize(1))).unwrap();
+    auto word = service.layout(request).unwrap();
+    EXPECT_EQ(word.lines()[usize()].byte_end, 2u);
+
+    request.wrap = TextWrap::Character;
+    auto characters = service.layout(request).unwrap();
+    EXPECT_EQ(characters.text(), request.text);
+    ASSERT_EQ(characters.lines().len(), usize(2));
+    EXPECT_EQ(characters.lines()[usize()].byte_end, 3u);
+    EXPECT_EQ(characters.lines()[usize(1)].byte_start, 3u);
+    EXPECT_FALSE(characters.emergency_wrap());
+
+    for (const auto text : {"a\u0301b"_str, "👩‍💻b"_str, "中\uFE0Fb"_str}) {
+        const auto boundaries = TextBoundaries::create(text).unwrap();
+        const auto laid_out = service.layout({.text = text, .width = Some(0.0), .wrap = TextWrap::Character}).unwrap();
+        ASSERT_EQ(laid_out.lines().len(), usize(2));
+        EXPECT_EQ(laid_out.lines()[usize()].byte_end, boundaries.graphemes()[usize(1)]);
+        EXPECT_EQ(laid_out.lines()[usize(1)].byte_start, boundaries.graphemes()[usize(1)]);
+        EXPECT_FALSE(laid_out.emergency_wrap());
+    }
+}
+
 TEST(VectextLayout, LimitsAndLongParagraph) {
     TextLimits limits;
     limits.text_bytes = 8;

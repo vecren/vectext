@@ -5,10 +5,16 @@ import :types;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
+namespace vectext::detail {
+inline auto valid_tab_stop_distance(Option<Scalar> value) -> bool {
+    return !value || (finite(*value) && *value >= 1.0 / 64 && *value <= 1048576);
+}
+}
+
 export namespace vectext {
 
 enum class TextDirection { Auto, LeftToRight, RightToLeft };
-enum class TextWrap { None, Word, WordOrCharacter };
+enum class TextWrap { None, Word, WordOrCharacter, Character };
 enum class TextAlignment { Natural, Start, End, Left, Right, Center };
 enum class TextAffinity { Downstream, Upstream };
 enum class TextSpacingUnit { Logical, Em, PercentEm };
@@ -65,17 +71,25 @@ struct FontVariation {
     Scalar value{};
     friend auto operator==(const FontVariation &, const FontVariation &) -> bool = default;
 };
-enum class TextOverflow { Clip, ThreeDots, Ellipsis };
+enum class TextOverflow {
+    Clip,
+    ThreeDots,
+    Ellipsis,
+    // Keep lines past the cap hidden, but mark truncation only if the remaining text exceeds the width.
+    EllipsisIfSuffixExceedsWidth,
+};
 enum class TextTabs { Stops, Ignore };
 enum class TextWhitespace { Preserve, TrimWrap };
 enum class InvalidText { Reject, Replace };
 struct TextFontStyle {
     bool bold{}, italic{};
+    Option<Scalar> size{};
     auto operator==(const TextFontStyle &) const -> bool = default;
 };
 struct TextFontSpan {
     TextRange range;
     Option<bool> bold, italic;
+    Option<Scalar> size{}; // Absolute logical pixels; absent keeps the inherited size.
     auto operator==(const TextFontSpan &) const -> bool = default;
 };
 class TextFontSpans {
@@ -102,12 +116,20 @@ class TextFontSpans {
         for (auto span : spans) {
             if (span.range.start < end || span.range.start >= span.range.end || usize(span.range.end) > text->len() ||
                 !text->is_char_boundary(usize(span.range.start)) || !text->is_char_boundary(usize(span.range.end)) ||
-                (span.bold.is_none() && span.italic.is_none())) return Err(TextError::InvalidValue);
+                (span.bold.is_none() && span.italic.is_none() && span.size.is_none()) ||
+                (span.size && (!finite(*span.size) || (*span.size != 0 && *span.size < 1.0 / 64) || *span.size > 16384)))
+                return Err(TextError::InvalidValue);
             end = span.range.end;
-            if (!checked.is_empty() && checked[checked.len()-usize(1)].range.end == span.range.start &&
-                checked[checked.len()-usize(1)].bold == span.bold && checked[checked.len()-usize(1)].italic == span.italic)
-                checked[checked.len()-usize(1)].range.end = span.range.end;
-            else checked.push(rstd::move(span));
+            if (!checked.is_empty()) {
+                auto &previous = checked[checked.len() - usize(1)];
+                auto comparable = previous;
+                comparable.range = span.range;
+                if (previous.range.end == span.range.start && comparable == span) {
+                    previous.range.end = span.range.end;
+                    continue;
+                }
+            }
+            checked.push(rstd::move(span));
         }
         if (checked.is_empty()) return Ok(TextFontSpans{});
         return Ok(TextFontSpans(text,rstd::move(checked)));
@@ -120,7 +142,9 @@ class TextFontSpans {
             auto middle=first+(last-first)/usize(2); const auto &span=values[middle];
             if (byte < span.range.start) last=middle;
             else if (byte >= span.range.end) first=middle+usize(1);
-            else return {span.bold.is_some() ? *span.bold : inherited.bold,span.italic.is_some() ? *span.italic : inherited.italic};
+            else return {span.bold.is_some() ? *span.bold : inherited.bold,
+                         span.italic.is_some() ? *span.italic : inherited.italic,
+                         span.size.is_some() ? span.size : inherited.size};
         }
         return inherited;
     }
@@ -205,7 +229,7 @@ struct TextAutoSize {
     auto valid() const -> bool {return finite(minimum) && finite(maximum) && finite(increment) && minimum>=0 && (minimum==0 || minimum>=1.0/64) && maximum>=minimum && (maximum==0 || maximum>=1.0/64) && maximum<=16384 && increment>0 && (minimum!=0 || maximum==0 || increment>=1.0/64) && (maximum-minimum)/increment<=65536;}
     auto operator==(const TextAutoSize &) const -> bool=default;
 };
-// Preferred UTF-8 break positions are sized before character wrapping is used.
+// Preferred UTF-8 break positions for the word-based wrap modes.
 class TextLineBreaks {
     struct Data {
         String text;
@@ -235,7 +259,7 @@ class TextLineBreaks {
     }
 };
 enum class TextLineMetrics { AllFonts, PrimaryFont };
-enum class TextLineAdvance { LineBox, FontHeight };
+enum class TextLineAdvance { LineBox, FontHeight, FixedHeight };
 enum class TextLineHeightAlignment { Top, Center, Bottom };
 enum class GlyphHinting { None, Light, Default, Medium, Full };
 inline constexpr auto valid_hinting(GlyphHinting value) -> bool {
@@ -270,10 +294,12 @@ struct TextRequest {
     TextLineAdvance line_advance{TextLineAdvance::LineBox};
     // Design coordinates apply to the explicitly selected font source.
     slice<FontVariation> variations;
-    // A per-line minimum in logical pixels. Explicit heights use the resolved line box as the advance.
+    // Minimum line box height in logical pixels. FixedHeight also uses it as the advance.
     Option<Scalar> line_height;
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
     GlyphHinting hinting{GlyphHinting::Default};
+    // Fixed logical-pixel interval for TextTabs::Stops. Unset uses the primary font's space advance.
+    Option<Scalar> tab_stop_distance;
 };
 struct TextFormat {
     ref<str> family{"sans"_str}, language{"und"_str};
@@ -296,25 +322,27 @@ struct TextFormat {
     Option<Scalar> line_height;
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
     GlyphHinting hinting{GlyphHinting::Default};
+    Option<Scalar> tab_stop_distance;
     auto valid() const -> bool {
         return finite(size) && size >= 0 && finite(line_spacing) && line_spacing >= 0 &&
-               finite(character_spacing) && spacing.valid() &&
+               finite(character_spacing) && spacing.valid() && detail::valid_tab_stop_distance(tab_stop_distance) &&
                (whitespace >= TextWhitespace::Preserve && whitespace <= TextWhitespace::TrimWrap) &&
                (line_metrics >= TextLineMetrics::AllFonts &&
                 line_metrics <= TextLineMetrics::PrimaryFont) &&
                (line_advance >= TextLineAdvance::LineBox &&
-                line_advance <= TextLineAdvance::FontHeight) &&
+                line_advance <= TextLineAdvance::FixedHeight) &&
+               (line_advance != TextLineAdvance::FixedHeight || line_height.is_some()) &&
                (line_height.is_none() || (finite(*line_height) && *line_height >= 0)) &&
                (line_height_alignment >= TextLineHeightAlignment::Top &&
                 line_height_alignment <= TextLineHeightAlignment::Bottom) &&
                valid_hinting(hinting) &&
-               (overflow >= TextOverflow::Clip && overflow <= TextOverflow::Ellipsis) &&
+               (overflow >= TextOverflow::Clip && overflow <= TextOverflow::EllipsisIfSuffixExceedsWidth) &&
                (auto_size.is_none() || auto_size->valid()) &&
                (alignment >= TextAlignment::Natural && alignment <= TextAlignment::Center) &&
                (direction == TextDirection::Auto || direction == TextDirection::LeftToRight ||
                 direction == TextDirection::RightToLeft) &&
                (wrap == TextWrap::None || wrap == TextWrap::Word ||
-                wrap == TextWrap::WordOrCharacter);
+                wrap == TextWrap::WordOrCharacter || wrap == TextWrap::Character);
     }
 };
 struct GlyphRasterOptions {
@@ -504,6 +532,8 @@ struct TextLayoutData {
     Option<Scalar> line_height;
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
     GlyphHinting hinting{GlyphHinting::Default};
+    TextLineAdvance line_advance{TextLineAdvance::LineBox};
+    Option<Scalar> tab_stop_distance;
 };
 class TextLayout {
     struct Data {
@@ -546,9 +576,11 @@ class TextLayout {
             (data.spacing != TextSpacing{} && data.resolved_spacing.is_none()) ||
             (data.font_size.is_some() && (!finite(*data.font_size) || *data.font_size<0)) ||
             (data.line_height.is_some() && (!finite(*data.line_height) || *data.line_height < 0)) ||
+            data.line_advance < TextLineAdvance::LineBox || data.line_advance > TextLineAdvance::FixedHeight ||
+            (data.line_advance == TextLineAdvance::FixedHeight && data.line_height.is_none()) ||
             data.line_height_alignment < TextLineHeightAlignment::Top ||
             data.line_height_alignment > TextLineHeightAlignment::Bottom ||
-            !valid_hinting(data.hinting) ||
+            !valid_hinting(data.hinting) || !detail::valid_tab_stop_distance(data.tab_stop_distance) ||
             data.lines.is_empty())
             return Err(TextError::InvalidValue);
         if (!data.inline_objects.matches(text) || !data.font_spans.matches(text) || !data.line_breaks.matches(text)) return Err(TextError::InvalidValue);
@@ -664,7 +696,9 @@ class TextLayout {
     auto line_height_alignment() const -> TextLineHeightAlignment {
         return data_->value.line_height_alignment;
     }
+    auto line_advance() const -> TextLineAdvance { return data_->value.line_advance; }
     auto hinting() const -> GlyphHinting { return data_->value.hinting; }
+    auto tab_stop_distance() const -> Option<Scalar> { return data_->value.tab_stop_distance; }
     auto lines() const -> slice<TextLine> { return data_->value.lines.as_slice(); }
     auto boundaries() const -> const TextBoundaries & { return data_->value.boundaries; }
     auto inline_objects() const -> const TextInlineObjects & { return data_->value.inline_objects; }

@@ -193,6 +193,18 @@ class TextFormatBuilder {
         whitespace(rstd::move(value));
         return rstd::move(*this);
     }
+    auto tab_stop_distance(Option<Scalar> value) & -> TextFormatBuilder & {
+        value_.tab_stop_distance = value;
+        return *this;
+    }
+    auto tab_stop_distance(Option<Scalar> value) && -> TextFormatBuilder {
+        tab_stop_distance(value);
+        return rstd::move(*this);
+    }
+    auto tab_stop_distance(Scalar value) & -> TextFormatBuilder & { return tab_stop_distance(Some(value)); }
+    auto tab_stop_distance(Scalar value) && -> TextFormatBuilder {
+        return rstd::move(*this).tab_stop_distance(Some(value));
+    }
     auto build() const & -> TextFormat { return value_; }
     auto build() && -> TextFormat { return rstd::move(value_); }
 };

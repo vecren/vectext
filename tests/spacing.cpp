@@ -81,6 +81,58 @@ TEST(CharacterSpacing, TabsKeepStopsAndDoNotAddTheirOwnSpacing) {
     EXPECT_TRUE(near(ignored.glyphs()[usize(2)].position.x, base.glyphs()[usize()].advance + 2));
 }
 
+TEST(FixedTabStops, MoveGlyphsAndCaretsWithoutChangingText) {
+    auto service = fixed_service();
+    TextRequest request{.text = "A\tB\tC\n\tD"_str, .wrap = TextWrap::None};
+    const auto base = service.layout(request).unwrap();
+    const auto space = service.layout({.text = " "_str}).unwrap().logical_bounds().width;
+    EXPECT_EQ(base.tab_stop_distance(), None<Scalar>());
+    EXPECT_TRUE(near(base.caret(2).unwrap().bounds.x, space * 8));
+
+    request.tab_stop_distance = Some(80.0);
+    const auto fixed = service.layout(request).unwrap();
+    ASSERT_EQ(fixed.lines().len(), usize(2));
+    EXPECT_EQ(fixed.text(), request.text);
+    EXPECT_EQ(fixed.tab_stop_distance(), Some(80.0));
+    EXPECT_EQ(fixed.caret(2).unwrap().bounds.x, 80.0);
+    EXPECT_EQ(fixed.caret(4).unwrap().bounds.x, 160.0);
+    EXPECT_EQ(fixed.caret(7).unwrap().bounds.x, 80.0);
+    EXPECT_EQ(fixed.glyphs()[usize(2)].position.x, 80.0);
+    EXPECT_EQ(fixed.glyphs()[usize(4)].position.x, 160.0);
+    EXPECT_EQ(fixed.glyphs()[usize(6)].position.x, 80.0);
+    EXPECT_FALSE(fixed.glyphs()[usize(1)].drawable);
+    EXPECT_EQ(fixed.hit({80, 1}).unwrap().byte_index, 2u);
+
+    request.tabs = TextTabs::Ignore;
+    const auto ignored_with_distance = service.layout(request).unwrap();
+    request.tab_stop_distance = None();
+    const auto ignored = service.layout(request).unwrap();
+    EXPECT_EQ(ignored_with_distance.logical_bounds(), ignored.logical_bounds());
+    EXPECT_EQ(ignored_with_distance.caret(2).unwrap().bounds, ignored.caret(2).unwrap().bounds);
+    EXPECT_EQ(ignored_with_distance.glyphs()[usize(1)].advance, 0.0);
+}
+
+TEST(FixedTabStops, ParticipateInSoftWrappingAndValidateDistance) {
+    auto service = fixed_service();
+    TextRequest request{.text = "A\tBBBB"_str, .width = Some(100.0)};
+    ASSERT_EQ(service.layout(request).unwrap().lines().len(), usize(1));
+    request.tab_stop_distance = Some(80.0);
+    const auto wrapped = service.layout(request).unwrap();
+    ASSERT_EQ(wrapped.lines().len(), usize(2));
+    EXPECT_EQ(wrapped.text(), request.text);
+    EXPECT_EQ(wrapped.lines()[usize(0)].byte_end, 2u);
+    EXPECT_EQ(wrapped.lines()[usize(0)].logical.width, 80.0);
+    EXPECT_EQ(wrapped.lines()[usize(1)].byte_start, 2u);
+    EXPECT_EQ(wrapped.caret(2, TextAffinity::Upstream).unwrap().bounds.x, 80.0);
+    EXPECT_EQ(wrapped.caret(2, TextAffinity::Downstream).unwrap().bounds.x, 0.0);
+
+    const Scalar invalid[]{-1, 0, .001, 1048577, __builtin_inf(), __builtin_nan("")};
+    for (auto distance : invalid) {
+        request.tab_stop_distance = Some(distance);
+        EXPECT_EQ(service.layout(request).unwrap_err(), TextError::InvalidValue);
+    }
+}
+
 TEST(CharacterSpacing, InlineObjectsAndScalarBoundariesShareTheSameAdvances) {
     auto service = fixed_service();
     auto text = "A\uFFFCé"_str;

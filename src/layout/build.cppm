@@ -43,7 +43,8 @@ auto validate(TextRequest request, TextLimits limits) -> Result<empty, TextError
     format.line_height = request.line_height;
     format.line_height_alignment = request.line_height_alignment;
     format.hinting = request.hinting;
-    if (request.overflow < TextOverflow::Clip || request.overflow > TextOverflow::Ellipsis ||
+    format.tab_stop_distance = request.tab_stop_distance;
+    if (request.overflow < TextOverflow::Clip || request.overflow > TextOverflow::EllipsisIfSuffixExceedsWidth ||
         request.tabs < TextTabs::Stops || request.tabs > TextTabs::Ignore ||
         request.whitespace < TextWhitespace::Preserve ||
         request.whitespace > TextWhitespace::TrimWrap ||
@@ -159,7 +160,7 @@ auto prepare_text(TextRequest request, TextLimits limits, const TextAllocator &a
             ++grapheme;
         }
     }
-    if (request.width && request.wrap != TextWrap::None) {
+    if (request.width && (request.wrap == TextWrap::Word || request.wrap == TextWrap::WordOrCharacter)) {
         if (request.line_breaks.present()) {
             auto positions = request.line_breaks.positions();
             usize position{};
@@ -216,25 +217,50 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
     result.data.resolved_spacing = Some(Scalar(tracking));
     result.data.line_height = request.line_height;
     result.data.line_height_alignment = request.line_height_alignment;
+    result.data.line_advance = request.line_advance;
     result.data.hinting = request.hinting;
+    result.data.tab_stop_distance = request.tab_stop_distance;
     result.data.line_breaks=request.line_breaks;
     result.data.revision = collection.counters.revision;
     result.data.font_size=Some(Scalar(request.size));
     result.fonts.push(fonts.primary.clone());
-    Option<FontResolver> variants[4];
-    auto resolver_at=[&](const Character &character) -> Result<FontResolver *,TextError> {
-        auto style=character.synthetic ? TextFontStyle{request.bold,request.italic} : request.font_spans.style(character.begin,{request.bold,request.italic});
-        if (style == TextFontStyle{request.bold,request.italic}) return Ok(&fonts);
-        auto slot=unsigned(style.bold)*2+unsigned(style.italic);
-        if (variants[slot].is_none()) {
-            auto variant=request; variant.bold=style.bold; variant.italic=style.italic;
-            auto matched=resolver(collection,variant); if (matched.is_err()) return Err(matched.unwrap_err());
-            variants[slot]=Some(rstd::move(matched).unwrap());
+    const TextFontStyle base_style{request.bold, request.italic};
+    struct VariantKey {
+        Scalar size;
+        unsigned flags;
+        auto operator<(const VariantKey &other) const -> bool {
+            return size < other.size || (size == other.size && flags < other.flags);
         }
-        return Ok(&*variants[slot]);
     };
-    Scalar tab_width{};
-    {
+    rstd::collections::BTreeMap<VariantKey, FontResolver> variants;
+    auto resolver_for = [&](TextFontStyle style, Scalar size) -> Result<FontResolver *, TextError> {
+        if (size == request.size && style.bold == request.bold && style.italic == request.italic)
+            return Ok(&fonts);
+        const VariantKey key{size, unsigned(style.bold) * 2 + unsigned(style.italic)};
+        if (auto cached = variants.get_mut(key))
+            return Ok(&**cached);
+        auto variant = request;
+        variant.size = size;
+        variant.bold = style.bold;
+        variant.italic = style.italic;
+        auto matched = rstd_try(resolver(collection, variant));
+        variants.insert(key, rstd::move(matched));
+        return Ok(&*variants.get_mut(key).unwrap());
+    };
+    const auto primary_id = fonts.primary->id;
+    rstd::collections::BTreeMap<Serial, Index> other_font_slots;
+    auto font_slot = [&](const Arc<Font> &font) -> Index {
+        if (font->id == primary_id)
+            return 0;
+        if (auto slot = other_font_slots.get(font->id))
+            return **slot;
+        const auto slot = static_cast<Index>(result.fonts.len().to_primitive());
+        other_font_slots.insert(font->id, slot);
+        result.fonts.push(font.clone());
+        return slot;
+    };
+    auto tab_width = request.tab_stop_distance.unwrap_or(0.0);
+    if (!request.tab_stop_distance) {
         auto &font = result.fonts[usize()];
         auto metrics = font->measure(font->glyph(' '));
         if (metrics.is_err())
@@ -244,44 +270,52 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             tab_width = request.size * 4;
     }
     Index glyph_count{};
-    bool want_dots = request.max_lines && request.overflow != TextOverflow::Clip;
-    auto dot_count = request.overflow == TextOverflow::Ellipsis ? 1 : 3;
+    const bool conditional_ellipsis = request.overflow == TextOverflow::EllipsisIfSuffixExceedsWidth;
+    const bool want_dots = request.max_lines && request.overflow != TextOverflow::Clip &&
+                           (!conditional_ellipsis || request.width.is_some());
+    const auto dot_count = request.overflow == TextOverflow::ThreeDots ? 3 : 1;
     if (want_dots)
-        chars.push(Character{.code = request.overflow == TextOverflow::Ellipsis ? Index(0x2026) : Index('.'), .synthetic = true});
+        chars.push(Character{.code = dot_count == 1 ? Index(0x2026) : Index('.'), .synthetic = true});
     auto objects = request.inline_objects.objects(); usize next_object{};
     for (auto &character : chars) {
         auto cp = character.code;
-        if (!character.newline && ++glyph_count > collection.limits.glyphs)
+        if (character.newline)
+            continue;
+        if ((!conditional_ellipsis || !character.synthetic) && ++glyph_count > collection.limits.glyphs)
             return Err(TextError::Limit);
+        auto style = character.synthetic ? base_style : request.font_spans.style(character.begin, base_style);
+        auto size = style.size ? *style.size : request.size;
+        character.size_override = size != request.size;
+        character.tracking = tracking;
+        if (character.size_override && request.spacing.unit != TextSpacingUnit::Logical) {
+            character.tracking = rstd_try(request.spacing.resolve(size, request.character_spacing));
+            if (__builtin_fabs(character.tracking) > 1048576)
+                return Err(TextError::Limit);
+        }
         if (!character.synthetic && next_object < objects.len() && character.begin == objects[next_object].range.start) {
-            auto scaled = objects[next_object].scaled(request.size);
+            auto scaled = objects[next_object].scaled(size);
             if (scaled.is_err()) return Err(scaled.unwrap_err());
             auto object = rstd::move(scaled).unwrap();
             character.object = static_cast<Index>((next_object++).to_primitive());
             character.advance = object.advance; character.ascent = object.ascent; character.descent = object.descent; character.ink = object.ink;
+            if (character.size_override)
+                character.font = font_slot(rstd_try(resolver_for(style, size))->primary);
             continue;
         }
-        if (!character.newline && !character.tab) {
-            auto selected=resolver_at(character); if (selected.is_err()) return Err(selected.unwrap_err());
-            auto resolved = selected.unwrap()->resolve(collection, cp);
+        if (!character.tab) {
+            auto *selected = rstd_try(resolver_for(style, size));
+            auto resolved = selected->resolve(collection, cp);
             if (resolved.is_err())
                 return Err(resolved.unwrap_err());
-            auto &font = resolved->font;
-            auto glyph = resolved->glyph;
             character.missing = resolved->missing;
-            usize slot{};
-            for (; slot < result.fonts.len(); ++slot)
-                if (result.fonts[slot]->id == font->id)
-                    break;
-            if (slot == result.fonts.len())
-                result.fonts.push(font.clone());
-            character.font = static_cast<Index>(slot.to_primitive());
-            character.glyph = glyph;
+            character.font = font_slot(resolved->font);
+            character.glyph = resolved->glyph;
             character.advance = resolved->metrics.advance;
             character.ink = resolved->metrics.ink;
             if (!finite(character.advance) || character.advance < 0 || !character.ink.valid())
                 return Err(TextError::Font);
-        }
+        } else if (character.size_override)
+            character.font = font_slot(rstd_try(resolver_for(style, size))->primary);
     }
     Character dot;
     if (want_dots) {
@@ -294,15 +328,15 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
         character.source_end = source_index;
     }
     const auto source = rstd::move(chars);
-    auto shaped = shape_characters(source.as_slice(), request, result.fonts.as_slice(), tracking, collection.limits.glyphs, allocator);
+    auto shaped = shape_characters(source.as_slice(), request, result.fonts.as_slice(), collection.limits.glyphs, allocator);
     if (shaped.is_err()) return Err(shaped.unwrap_err());
     auto layout = rstd::move(shaped).unwrap();
     chars = rstd::move(layout.characters);
-    auto advance = [tab_width, request, tracking](const Character &c, Scalar x, bool followed = true) {
+    auto advance = [tab_width, request](const Character &c, Scalar x, bool followed = true) {
         auto value = c.tab && (request.tabs == TextTabs::Ignore || tab_width == 0) ? 0.0
                      : c.tab ? (__builtin_floor(x / tab_width) + 1) * tab_width - x
                              : c.advance;
-        return followed && !c.tab && tracking != 0 ? value + tracking : value;
+        return followed && !c.tab && c.tracking != 0 ? value + c.tracking : value;
     };
     auto measure = [&](slice<Character> visible, bool followed = false) {
         Scalar width{};
@@ -310,12 +344,23 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             width += advance(visible[i], width, followed || i + usize(1) < visible.len());
         return width;
     };
+    auto measure_suffix = [&](slice<Character> suffix) {
+        Scalar width{};
+        for (usize i{}; i < suffix.len(); ++i) {
+            const auto &character = suffix[i];
+            if (character.newline)
+                continue;
+            const auto next = i + usize(1);
+            width += advance(character, width, next < suffix.len() && !suffix[next].newline);
+        }
+        return width;
+    };
     auto unsafe_edge = [&](usize i) { return i < chars.len() && chars[i].reshape_before; };
     auto reshape = [&](usize begin, usize end) {
         const auto first = chars[begin].source_begin;
         const auto last = chars[end - usize(1)].source_end;
         const auto inputs = slice<Character>::from_raw_parts(source.as_slice().as_raw_ptr() + first, usize(last - first));
-        return shape_characters(inputs, request, result.fonts.as_slice(), tracking, collection.limits.glyphs, allocator);
+        return shape_characters(inputs, request, result.fonts.as_slice(), collection.limits.glyphs, allocator);
     };
     auto trimmable = [&chars](usize index) {
         const auto &character = chars[index];
@@ -324,6 +369,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             (index == usize() || chars[index - usize(1)].cluster_end);
     };
     const bool wrap = request.width && request.wrap != TextWrap::None;
+    const bool character_wrap = request.wrap == TextWrap::Character;
     const bool trim = request.whitespace == TextWhitespace::TrimWrap;
     usize start{};
     Index byte_start{};
@@ -356,8 +402,9 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
                     end = last_break;
                     break;
                 }
-                if (request.wrap == TextWrap::WordOrCharacter) {
-                    result.data.emergency_wrap = true;
+                if (character_wrap || request.wrap == TextWrap::WordOrCharacter) {
+                    if (!character_wrap)
+                        result.data.emergency_wrap = true;
                     break;
                 }
             }
@@ -381,6 +428,39 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             }
         };
         trim_line();
+        bool width_elide{};
+        bool needs_suffix_mark{};
+        const bool marker_fits = !conditional_ellipsis || !want_dots || !exceeds_width(dot.advance, *request.width);
+        if (conditional_ellipsis && want_dots && visible_end > start &&
+            (last_line || (result.data.lines.is_empty() && end == chars.len()))) {
+            auto source_part = [&](usize end) {
+                return slice<Character>::from_raw_parts(chars.as_slice().as_raw_ptr() + start.to_primitive(),
+                                                        end - start);
+            };
+            Scalar displayed_width{};
+            if (unsafe_edge(start) || unsafe_edge(visible_end)) {
+                auto candidate = rstd_try(reshape(start, visible_end));
+                displayed_width = measure(candidate.characters.as_slice());
+            } else
+                displayed_width = measure(source_part(visible_end));
+            width_elide = exceeds_width(displayed_width, *request.width);
+            needs_suffix_mark = width_elide;
+            if (!width_elide && clipped) {
+                Scalar suffix_width{};
+                if (unsafe_edge(start)) {
+                    auto suffix = rstd_try(reshape(start, chars.len()));
+                    suffix_width = measure_suffix(suffix.characters.as_slice());
+                } else
+                    suffix_width = measure_suffix(source_part(chars.len()));
+                needs_suffix_mark = exceeds_width(suffix_width, *request.width);
+            }
+            if (needs_suffix_mark && !marker_fits)
+                visible_end = start;
+        }
+        auto show_dots = [&] {
+            return want_dots && (clipped || width_elide) &&
+                   (!conditional_ellipsis || (needs_suffix_mark && marker_fits));
+        };
         complete_widths.clear();
         ShapedText reshaped;
         bool have_reshaped{};
@@ -389,7 +469,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             have_reshaped = unsafe_edge(start) || unsafe_edge(visible_end);
             if (have_reshaped)
                 reshaped = rstd_try(reshape(start, visible_end));
-            const bool dots = clipped && want_dots;
+            const bool dots = show_dots();
             if (!request.width || (!dots && (!wrap || !have_reshaped))) break;
             Scalar actual{};
             if (have_reshaped) {
@@ -405,13 +485,13 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
                 actual = complete_widths[visible_end - start];
             }
             if (dots)
-                actual += dot_count * dot.advance + (dot_count - 1) * tracking;
+                actual += dot_count * dot.advance + (dot_count - 1) * dot.tracking;
             if (!exceeds_width(actual, *request.width)) break;
             auto earlier = visible_end;
             while (earlier > start) {
                 --earlier;
                 if ((earlier == start || chars[earlier - usize(1)].cluster_end) &&
-                    (dots || (earlier > start && chars[earlier - usize(1)].soft_break)))
+                    (dots || character_wrap || (earlier > start && chars[earlier - usize(1)].soft_break)))
                     break;
             }
             if (earlier == start && !dots) {
@@ -435,12 +515,13 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             visible = rstd::move(reshaped.characters);
         else
             for (auto i = start; i < visible_end; ++i) visible.push(Character(chars[i]));
-        if (clipped) {
+        const bool truncated = clipped || width_elide;
+        if (truncated) {
             auto cut = visible.is_empty() ? byte_start : visible[visible.len() - usize(1)].end;
             result.data.hidden =
                 Some(TextRange{cut, static_cast<Index>(request.text->len().to_primitive())});
             query->hidden = Some(cut);
-            if (want_dots) {
+            if (show_dots()) {
                 dot.begin = dot.end = cut;
                 for (int i = 0; i < dot_count; ++i)
                     visible.push(Character(dot));
@@ -450,7 +531,16 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             return Err(TextError::Limit);
         width = 0;
         auto &first = result.fonts[usize()];
-        Scalar ascent = first->ascent, descent = first->descent, height = first->height;
+        bool use_base_metrics = request.line_metrics == TextLineMetrics::PrimaryFont || visible.is_empty();
+        if (!use_base_metrics)
+            for (const auto &character : visible)
+                if (!character.size_override) {
+                    use_base_metrics = true;
+                    break;
+                }
+        Scalar ascent = use_base_metrics ? first->ascent : 0;
+        Scalar descent = use_base_metrics ? first->descent : 0;
+        Scalar height = use_base_metrics ? first->height : 0;
         Scalar object_ascent{}, object_descent{};
         for (usize i{}; i < visible.len(); ++i) {
             auto &c = visible[i];
@@ -461,7 +551,8 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             if (c.object != ~Index{}) {
                 object_ascent = rstd::cmp::max(object_ascent, c.ascent);
                 object_descent = rstd::cmp::max(object_descent, c.descent);
-                continue;
+                if (!c.size_override)
+                    continue;
             }
             if (request.line_metrics == TextLineMetrics::PrimaryFont) continue;
             auto &font = result.fonts[usize(c.font)];
@@ -487,9 +578,11 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
             if (request.line_height_alignment == TextLineHeightAlignment::Bottom) top_leading = leading;
             height = target;
         }
-        const Scalar line_advance =
-            request.line_height.is_none() && request.line_advance == TextLineAdvance::FontHeight && !object_expands
-                ? font_height : height;
+        Scalar line_advance = height;
+        if (request.line_advance == TextLineAdvance::FixedHeight)
+            line_advance = *request.line_height;
+        else if (request.line_height.is_none() && request.line_advance == TextLineAdvance::FontHeight && !object_expands)
+            line_advance = font_height;
         Scalar x{};
         if (request.width.is_some()) {
             auto extra = *request.width - width;
@@ -500,7 +593,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
                 x = extra / 2;
         }
         TextLine line{.byte_start = byte_start,
-                      .byte_end = clipped              ? result.data.hidden->start
+                      .byte_end = truncated            ? result.data.hidden->start
                                   : next_start > start ? chars[next_start - usize(1)].end
                                                        : byte_start,
                       .glyph_start = static_cast<Index>(result.data.glyphs.len().to_primitive()),
@@ -528,7 +621,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
                     const auto gap = j + 1 == c.glyph_end ? delta - c.advance : 0;
                     result.data.glyphs.push(TextGlyph{c.font, glyph.glyph, c.begin, c.end, line_index,
                         {pen + glyph.offset.x, line.baseline + glyph.offset.y}, glyph.advance + gap,
-                        request.size != 0 && c.code != ' ', false, false, glyph.offset.x});
+                        result.fonts[usize(c.font)]->size != 0 && c.code != ' ', false, false, glyph.offset.x});
                     pen += glyph.advance;
                 }
             } else {
@@ -539,7 +632,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
                                               line_index,
                                               {x + position, line.baseline},
                                               delta,
-                                              request.size != 0 && !c.tab && c.code != ' ',
+                                              result.fonts[usize(c.font)]->size != 0 && !c.tab && c.code != ' ',
                                               c.missing,
                                               c.synthetic});
             }
@@ -576,10 +669,10 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
         if (result.data.glyphs.len() > usize(collection.limits.glyphs))
             return Err(TextError::Limit);
         line.glyph_end = static_cast<Index>(result.data.glyphs.len().to_primitive());
-        if (!clipped)
+        if (!truncated)
             for (auto i = visible_end; i < next_start; ++i)
                 query->stops.push(Stop{chars[i].end, x + width});
-        if (!clipped && end < chars.len() && chars[end].code == '\r' &&
+        if (!truncated && end < chars.len() && chars[end].code == '\r' &&
             chars[end].end - chars[end].begin == 2)
             query->stops.push(Stop{chars[end].begin + 1, x + width});
         auto bottom = y + height;
@@ -603,7 +696,7 @@ auto build_prepared(Collection &collection,TextRequest request,const PreparedTex
         if (!finite(y) || y > 1048576 || width > 1048576)
             return Err(TextError::Limit);
         end = next_start;
-        if (clipped || end == chars.len())
+        if (truncated || end == chars.len())
             finished = true;
         else if (chars[end].newline) {
             byte_start = chars[end].end;
