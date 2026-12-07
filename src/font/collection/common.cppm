@@ -4,6 +4,15 @@ import :platform;
 import :types;
 using namespace rstd::prelude;
 namespace vectext {
+auto retain_source(Collection &c, platform::SourceData data, String path, bool application)
+    -> Arc<Source> {
+    auto source = Arc<Source>::make_in(c.allocator.clone(), rstd::move(data), rstd::move(path),
+                                       application);
+    source->revision = c.counters.revision;
+    c.all_sources.push(source.downgrade());
+    c.sources.push(source.clone());
+    return source;
+}
 auto add_source(Collection &c, TextBuffer<u8> bytes, Index index, String path, bool application)
     -> Result<Arc<Source>, TextError> {
     if (bytes.is_empty())
@@ -13,11 +22,6 @@ auto add_source(Collection &c, TextBuffer<u8> bytes, Index index, String path, b
     auto parsed = platform::parse_source(c.config, rstd::move(bytes), index, path.as_str());
     if (parsed.is_err())
         return Err(parsed.unwrap_err());
-    auto source = Arc<Source>::make_in(c.allocator.clone(), rstd::move(parsed).unwrap(),
-                                       rstd::move(path), application);
-    source->revision = c.counters.revision;
-    c.all_sources.push(source.downgrade());
-    c.sources.push(source.clone());
-    return Ok(rstd::move(source));
+    return Ok(retain_source(c, rstd::move(parsed).unwrap(), rstd::move(path), application));
 }
 } // namespace vectext

@@ -6,6 +6,7 @@ import :layout.build;
 import :font.synthesis;
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
 import :font.collection.common;
+import :font.collection.fontconfig;
 #endif
 #if !__is_target_os(macos) && !__is_target_os(windows)
 import vectext.ffi.freetype;
@@ -20,14 +21,16 @@ TEST(VectextInternal, FontconfigSortsOnlyOnFallback) {
     auto directory = rstd::path::PathBuf::from(__FILE__ ""_str);
     auto data = rstd::path::PathBuf::from(directory.as_path().parent().unwrap());
     data.push(rstd::path::PathBuf::from("data"_str).as_path());
-    Collection collection(false, String(), {});
+    Collection collection(false, String(), {}, {});
     collection.config = collection.make_config().unwrap();
     const ref<str> names[]{"DejaVuSans.ttf"_str, "NotoSansCJK-subset.ttf"_str};
     for (auto name : names) {
         auto path = rstd::path::PathBuf::from(data.as_path());
         path.push(rstd::path::PathBuf::from(name).as_path());
         auto bytes = rstd::fs::read(path.as_path()).unwrap();
-        ASSERT_TRUE(add_source(collection, rstd::move(bytes), 0, String(), true).is_ok());
+        auto owned = TextBuffer<u8>::with_capacity_in(bytes.len(), collection.allocator.clone());
+        owned.extend_from_slice(bytes.as_slice());
+        ASSERT_TRUE(add_source(collection, rstd::move(owned), 0, String(), true).is_ok());
     }
 
     TextRequest request{.text = "Latin"_str, .family = "DejaVu Sans"_str};
@@ -63,6 +66,39 @@ TEST(VectextInternal, FontconfigSortsOnlyOnFallback) {
     const auto &explicit_match = collection.fontconfig_matches[usize()];
     EXPECT_FALSE(bool(explicit_match->primary));
     EXPECT_TRUE(bool(explicit_match->fallback));
+}
+
+TEST(VectextInternal, FontconfigSharesMappedCollectionFaces) {
+    using namespace rstd::literals;
+    auto source_path = rstd::path::PathBuf::from(__FILE__ ""_str);
+    auto path = rstd::path::PathBuf::from(source_path.as_path().parent().unwrap());
+    path.push(rstd::path::PathBuf::from("data/DejaVuFaces.ttc"_str).as_path());
+    auto name = path.as_path().to_str().unwrap();
+    auto file = rstd::fs::File::open(path.as_path()).unwrap();
+    const auto length = file.metadata().unwrap().len().to_primitive();
+    TextLimits limits;
+    limits.font_bytes = length;
+    Collection collection(false, String(), limits, {});
+
+    {
+        auto regular = collection.font(load_file_source(collection, name, 0).unwrap(), 16).unwrap();
+        auto bold = collection.font(load_file_source(collection, name, 1).unwrap(), 16).unwrap();
+        EXPECT_NE(regular->id, bold->id);
+        EXPECT_TRUE(bold->source->data.name.as_str()->contains("Bold"_str));
+        ASSERT_TRUE(regular->source->data.file.is_some());
+        ASSERT_TRUE(bold->source->data.file.is_some());
+        const auto &backing = *regular->source->data.file;
+        EXPECT_TRUE(backing->mapping != nullptr);
+        EXPECT_TRUE(backing->owned.is_empty());
+        EXPECT_TRUE(rstd::sync::Arc<platform::FontFile>::ptr_eq(backing, *bold->source->data.file));
+        EXPECT_EQ(collection.source_bytes(), length);
+
+        collection.clear_cache();
+        EXPECT_EQ(collection.source_bytes(), length);
+        EXPECT_TRUE(regular->rasterize(regular->glyph('A'), 1).is_ok());
+        EXPECT_TRUE(bold->rasterize(bold->glyph('A'), 1).is_ok());
+    }
+    EXPECT_EQ(collection.source_bytes(), 0u);
 }
 #endif
 TEST(VectextInternal, SyntheticBoldCoverageAndLimits) {
@@ -142,7 +178,7 @@ TEST(VectextInternal, RejectInvalidUtf8) {
 #if __is_target_os(windows)
 TEST(VectextDirectWriteInternal, FallbackScaleAndCache) {
     using namespace rstd::literals;
-    Collection collection(true, String(), {});
+    Collection collection(true, String(), {}, {});
     collection.config = collection.make_config().unwrap();
     TextRequest request{.family = "Segoe UI"_str, .size = 32};
     auto choices = candidates(collection, request).unwrap();

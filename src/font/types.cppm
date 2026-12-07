@@ -16,7 +16,7 @@ struct FontCollectionOptions {
     ref<str> config_file{""_str};
     TextLimits limits;
 };
-// font_bytes counts owned font data, excluding native system font caches.
+// font_bytes counts live font data, including the length of each shared file mapping once.
 struct FontStats {
     Serial revision{}, font_bytes{}, instances{}, font_loads{}, font_hits{}, layouts{};
 };

@@ -191,6 +191,7 @@ struct Collection {
     TextBuffer<Arc<Font>> retained;
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
     TextBuffer<Arc<FontconfigMatch>> fontconfig_matches;
+    TextBuffer<Weak<platform::FontFile>> font_files;
 #endif
     rstd::sync::Mutex<empty> mutex;
     Collection(bool system, String path, TextLimits limits, TextAllocator storage)
@@ -198,7 +199,7 @@ struct Collection {
           sources(allocator.clone()), all_sources(allocator.clone()), instances(allocator.clone()),
           retained(allocator.clone())
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
-          , fontconfig_matches(allocator.clone())
+          , fontconfig_matches(allocator.clone()), font_files(allocator.clone())
 #endif
     {}
     auto source_bytes() -> Serial {
@@ -212,6 +213,17 @@ struct Collection {
             bytes += platform::source_bytes(source->data);
             ++i;
         }
+#if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
+        for (usize i{}; i < font_files.len();) {
+            auto file = font_files[i].upgrade();
+            if (!file) {
+                font_files.remove(i);
+                continue;
+            }
+            bytes += file->length.to_primitive();
+            ++i;
+        }
+#endif
         return bytes;
     }
     void clear_cache() {

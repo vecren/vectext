@@ -246,6 +246,38 @@ auto matched_raster_options(Collection &collection, const Candidate &candidate)
     return Ok(GlyphRasterOptions{.hinting = hinting, .autohint = autohint != fc::FcFalse});
 }
 #endif
+auto load_file_source(Collection &c, ref<str> path, Index index) -> Result<Arc<Source>, TextError> {
+    const auto revision = c.counters.revision;
+    for (const auto &weak : c.all_sources) {
+        auto source = weak.upgrade();
+        if (source && source->revision == revision && source->data.file &&
+            (*source->data.file)->path.as_str() == path && source->data.index == index)
+            return Ok(rstd::move(source));
+    }
+    Option<Arc<platform::FontFile>> file;
+    for (const auto &weak : c.font_files) {
+        auto existing = weak.upgrade();
+        if (existing && existing->revision == revision && existing->path.as_str() == path) {
+            file = Some(rstd::move(existing));
+            break;
+        }
+    }
+    const bool new_file = file.is_none();
+    if (new_file) {
+        auto opened = platform::FontFile::open(path, revision, c.limits.font_bytes - c.source_bytes(),
+                                              c.allocator);
+        if (opened.is_err())
+            return Err(opened.unwrap_err());
+        file = Some(rstd::move(opened).unwrap());
+    }
+    auto parsed = platform::parse_file_source(file->clone(), index);
+    if (parsed.is_err())
+        return Err(parsed.unwrap_err());
+    if (new_file)
+        c.font_files.push(file->downgrade());
+    return Ok(retain_source(c, rstd::move(parsed).unwrap(), String(), false));
+}
+
 auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold = false,
                     slice<FontVariation> variations = {}) -> Result<Arc<Font>, TextError> {
     if (candidate.font.is_some())
@@ -263,36 +295,10 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold 
             index < 0)
             return Err(TextError::Font);
         auto path = string_view(reinterpret_cast<const char *>(file));
-        for (auto &weak : c.all_sources) {
-            auto entry = weak.upgrade();
-            if (entry && entry->revision == c.counters.revision && entry->path.as_str() == path &&
-                entry->data.index == static_cast<Index>(index)) {
-                source = Some(rstd::move(entry));
-                break;
-            }
-        }
-        if (source.is_none()) {
-            auto pathname = rstd::path::PathBuf::from(path);
-            auto opened = rstd::fs::File::open(pathname.as_path());
-            if (opened.is_err())
-                return Err(TextError::Font);
-            auto input = rstd::move(opened).unwrap();
-            auto metadata = input.metadata();
-            if (metadata.is_err())
-                return Err(TextError::Font);
-            auto length = metadata.unwrap().len().to_primitive();
-            if (length > c.limits.font_bytes - c.source_bytes())
-                return Err(TextError::Limit);
-            TextBuffer<u8> bytes(c.allocator.clone());
-            bytes.resize(usize(length), u8());
-            if (input.read_exact_at(bytes.as_mut_slice().as_mut_ref(), u64()).is_err())
-                return Err(TextError::Font);
-            auto loaded = add_source(c, rstd::move(bytes), static_cast<Index>(index),
-                                     String::make(path), false);
-            if (loaded.is_err())
-                return Err(loaded.unwrap_err());
-            source = Some(rstd::move(loaded).unwrap());
-        }
+        auto loaded = load_file_source(c, path, static_cast<Index>(index));
+        if (loaded.is_err())
+            return Err(loaded.unwrap_err());
+        source = Some(rstd::move(loaded).unwrap());
     }
 #if __is_target_os(linux) && !__is_target_environment(android)
     auto matched_options = matched_raster_options(c, candidate);

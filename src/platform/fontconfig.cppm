@@ -5,19 +5,75 @@ import :platform.freetype;
 import :types;
 import vectext.ffi.fontconfig;
 import vectext.ffi.freetype;
+import rstd.sys.libc;
 using namespace rstd::prelude;
+using rstd::sync::Arc;
 namespace vectext::fontconfig {
 namespace fc = ffi::fontconfig;
 namespace ft = ffi::freetype;
+namespace libc = rstd::sys::libc;
 using Config = fc::Config;
 using Pattern = fc::Pattern;
 using FontSet = fc::FontSet;
 using Face = freetype::Face;
+struct FontFile {
+    String path;
+    Serial revision;
+    TextBuffer<u8> owned;
+    void *mapping{};
+    usize length;
+
+    FontFile(ref<str> path, Serial revision, const TextAllocator &allocator, usize length)
+        : path(String::make(path)), revision(revision), owned(allocator.clone()), length(length) {}
+    FontFile(const FontFile &) = delete;
+    auto operator=(const FontFile &) -> FontFile & = delete;
+    ~FontFile() {
+        if (mapping)
+            libc::munmap(mapping, length.to_primitive());
+    }
+
+    auto bytes() const -> slice<u8> {
+        if (mapping)
+            return slice<u8>::from_raw_parts(static_cast<const rstd::byte *>(mapping), length);
+        return owned.as_slice();
+    }
+
+    static auto open(ref<str> path, Serial revision, Serial available, const TextAllocator &allocator)
+        -> Result<Arc<FontFile>, TextError> {
+        auto pathname = rstd::path::PathBuf::from(path);
+        auto opened = rstd::fs::File::open(pathname.as_path());
+        if (opened.is_err())
+            return Err(TextError::Font);
+        auto file = rstd::move(opened).unwrap();
+        auto metadata = file.metadata();
+        if (metadata.is_err() || !metadata->is_file() || metadata->len() == u64())
+            return Err(TextError::Font);
+        const auto length = metadata->len().to_primitive();
+        if (length > available)
+            return Err(TextError::Limit);
+
+        auto source = Arc<FontFile>::make_in(allocator.clone(), path, revision, allocator, usize(length));
+        auto *mapped = libc::mmap(nullptr, length, libc::PROT_READ, libc::MAP_PRIVATE,
+                                 file.as_raw_fd(), 0);
+        // Font files must stay intact while the mapping is in use.
+        if (mapped != libc::MAP_FAILED)
+            source->mapping = mapped;
+        else {
+            source->owned.resize(usize(length), u8());
+            if (file.read_exact_at(source->owned.as_mut_slice().as_mut_ref(), u64()).is_err())
+                return Err(TextError::Font);
+        }
+        return Ok(rstd::move(source));
+    }
+};
 struct SourceData {
-    TextBuffer<u8> bytes;
+    TextBuffer<u8> owned;
+    Option<Arc<FontFile>> file;
     Index index{};
     String name;
     Pattern pattern;
+
+    auto bytes() const -> slice<u8> { return file ? (*file)->bytes() : owned.as_slice(); }
 };
 auto make_config(bool system, ref<str> path_text) -> Result<Config, TextError> {
     fc::Config result;
@@ -38,11 +94,10 @@ auto make_config(bool system, ref<str> path_text) -> Result<Config, TextError> {
     return Ok(rstd::move(result));
 }
 
-auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str> path)
-    -> Result<SourceData, TextError> {
+auto parse_source(SourceData source, ref<str> path) -> Result<SourceData, TextError> {
     ft::Library library;
     ft::Face face;
-    auto opened = freetype::open_face(library, face, bytes.as_slice(), index);
+    auto opened = freetype::open_face(library, face, source.bytes(), source.index);
     if (opened.is_err()) return Err(opened.unwrap_err());
     auto name = String::make(string_view(face->family_name ? face->family_name : "Unknown"));
     if (face->style_name) {
@@ -51,23 +106,33 @@ auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str> path)
     }
     auto filename = terminated(path);
     Pattern pattern(fc::FcFreeTypeQueryFace(
-        face.get(), reinterpret_cast<const fc::FcChar8 *>(filename.as_slice().as_raw_ptr()), index,
-        nullptr));
+        face.get(), reinterpret_cast<const fc::FcChar8 *>(filename.as_slice().as_raw_ptr()),
+        source.index, nullptr));
     if (!pattern)
         return Err(TextError::Font);
-    return Ok(SourceData{rstd::move(bytes), index, rstd::move(name), rstd::move(pattern)});
+    source.name = rstd::move(name);
+    source.pattern = rstd::move(pattern);
+    return Ok(rstd::move(source));
 }
-auto source_bytes(const SourceData &source) -> Serial { return source.bytes.len().to_primitive(); }
+auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str> path)
+    -> Result<SourceData, TextError> {
+    return parse_source(SourceData{.owned = rstd::move(bytes), .index = index}, path);
+}
+auto parse_file_source(Arc<FontFile> file, Index index) -> Result<SourceData, TextError> {
+    auto path = file->path.as_str();
+    return parse_source(SourceData{.file = Some(rstd::move(file)), .index = index}, path);
+}
+auto source_bytes(const SourceData &source) -> Serial { return source.owned.len().to_primitive(); }
 auto source_bold(const SourceData &source) -> bool {
     int weight{};
     return fc::FcPatternGetInteger(source.pattern.get(),fc::FC_WEIGHT,0,&weight)==fc::FcResultMatch && weight>=fc::FC_WEIGHT_BOLD;
 }
 auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
-    return freetype::axes(source.bytes.as_slice(), source.index);
+    return freetype::axes(source.bytes(), source.index);
 }
 auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits limits,
                 slice<FontVariation> variations)
     -> Result<empty, TextError> {
-    return face.initialize(source.bytes.as_slice(), source.index, size, limits, variations);
+    return face.initialize(source.bytes(), source.index, size, limits, variations);
 }
 } // namespace vectext::fontconfig
