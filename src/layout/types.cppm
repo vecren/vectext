@@ -705,7 +705,10 @@ class TextLayout {
     auto font_spans() const -> const TextFontSpans & { return data_->value.font_spans; }
     auto character_spacing() const -> Scalar { return data_->value.character_spacing; }
     auto spacing() const -> const TextSpacing & { return data_->value.spacing; }
-    auto resolved_character_spacing() const -> Scalar { return data_->value.resolved_spacing.unwrap_or(data_->value.character_spacing); }
+    auto resolved_character_spacing() const -> Scalar {
+        const auto &value = data_->value;
+        return value.resolved_spacing ? *value.resolved_spacing : value.character_spacing;
+    }
     auto line_breaks() const -> const TextLineBreaks & {return data_->value.line_breaks;}
     auto emergency_wrap() const -> bool {return data_->value.emergency_wrap;}
     auto inline_boxes() const -> slice<TextInlineBox> { return data_->value.inline_boxes.as_slice(); }

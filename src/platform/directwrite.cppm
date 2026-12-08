@@ -18,11 +18,10 @@ struct Context {
 struct MemoryLoader {
     Arc<Context> context;
     dw::Owned<dw::IDWriteInMemoryFontFileLoader> loader;
-    bool registered{};
-    explicit MemoryLoader(Arc<Context> context) : context(rstd::move(context)) {}
+    MemoryLoader(Arc<Context> context, dw::Owned<dw::IDWriteInMemoryFontFileLoader> loader)
+        : context(rstd::move(context)), loader(rstd::move(loader)) {}
     ~MemoryLoader() {
-        if (registered)
-            context->factory->UnregisterFontFileLoader(loader.get());
+        context->factory->UnregisterFontFileLoader(loader.get());
     }
 };
 struct FontBytes final : dw::RefCounted<dw::IUnknown, FontBytes> {
@@ -127,13 +126,13 @@ auto make_config(bool system, ref<str> path) -> Result<Config, TextError> {
         return Err(TextError::Unsupported);
     Config result;
     result.system = system;
-    auto context = Arc<Context>::make();
-    if (dw::create_factory(context->factory) < 0)
+    Context context;
+    if (dw::create_factory(context.factory) < 0)
         return Err(TextError::Unsupported);
-    if (system && (context->factory->GetSystemFontCollection(result.fonts.put(), true) < 0 ||
-                   context->factory->GetSystemFontFallback(result.fallback.put()) < 0))
+    if (system && (context.factory->GetSystemFontCollection(result.fonts.put(), true) < 0 ||
+                   context.factory->GetSystemFontFallback(result.fallback.put()) < 0))
         return Err(TextError::Font);
-    result.context = Some(rstd::move(context));
+    result.context = Some(Arc<Context>::make(rstd::move(context)));
     return Ok(rstd::move(result));
 }
 auto parse_source(Config &config, TextBuffer<u8> bytes, Index index, ref<str>)
@@ -141,13 +140,12 @@ auto parse_source(Config &config, TextBuffer<u8> bytes, Index index, ref<str>)
     SourceData result;
     result.context = Some(config.context->clone());
     auto &context = **result.context;
-    auto loader = Arc<MemoryLoader>::make(config.context->clone());
-    if (context.factory->CreateInMemoryFontFileLoader(loader->loader.put()) < 0)
+    dw::Owned<dw::IDWriteInMemoryFontFileLoader> loader;
+    if (context.factory->CreateInMemoryFontFileLoader(loader.put()) < 0)
         return Err(TextError::Unsupported);
-    if (context.factory->RegisterFontFileLoader(loader->loader.get()) < 0)
+    if (context.factory->RegisterFontFileLoader(loader.get()) < 0)
         return Err(TextError::Font);
-    loader->registered = true;
-    result.loader = Some(rstd::move(loader));
+    result.loader = Some(Arc<MemoryLoader>::make(config.context->clone(), rstd::move(loader)));
     result.memory.reset(new FontBytes(rstd::move(bytes)));
     auto &data = result.memory->bytes;
     if ((*result.loader)

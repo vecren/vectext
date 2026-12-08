@@ -53,15 +53,18 @@ struct FontFile {
             return Err(TextError::Limit);
 
         auto source = Arc<FontFile>::make_in(allocator.clone(), path, revision, allocator, usize(length));
-        auto *mapped = libc::mmap(nullptr, length, libc::PROT_READ, libc::MAP_PRIVATE,
-                                 file.as_raw_fd(), 0);
-        // Font files must stay intact while the mapping is in use.
-        if (mapped != libc::MAP_FAILED)
-            source->mapping = mapped;
-        else {
-            source->owned.resize(usize(length), u8());
-            if (file.read_exact_at(source->owned.as_mut_slice().as_mut_ref(), u64()).is_err())
-                return Err(TextError::Font);
+        {
+            auto backing = source.get_mut().unwrap();
+            auto *mapped = libc::mmap(nullptr, length, libc::PROT_READ, libc::MAP_PRIVATE,
+                                     file.as_raw_fd(), 0);
+            // Font files must stay intact while the mapping is in use.
+            if (mapped != libc::MAP_FAILED)
+                backing->mapping = mapped;
+            else {
+                backing->owned.resize(usize(length), u8());
+                if (file.read_exact_at(backing->owned.as_mut_slice().as_mut_ref(), u64()).is_err())
+                    return Err(TextError::Font);
+            }
         }
         return Ok(rstd::move(source));
     }

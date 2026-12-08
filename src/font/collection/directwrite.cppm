@@ -91,8 +91,7 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold 
             auto metadata = directwrite::source_metadata(data);
             if (metadata.is_err())
                 return Err(metadata.unwrap_err());
-            auto added = Arc<Source>::make(rstd::move(data), String(), false);
-            added->revision = c.counters.revision;
+            auto added = Arc<Source>::make(rstd::move(data), String(), false, c.counters.revision);
             c.all_sources.push(added.downgrade());
             source = Some(rstd::move(added));
         }

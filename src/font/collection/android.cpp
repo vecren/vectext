@@ -100,18 +100,21 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold,
             if (metadata.is_err())
                 return Err(TextError::Font);
             auto length = metadata->len().to_primitive();
+            if (!length)
+                return Err(TextError::Font);
             if (length > c.limits.font_bytes - c.source_bytes())
                 return Err(TextError::Limit);
             TextBuffer<u8> bytes(c.allocator.clone());
             bytes.resize(usize(length), u8());
             if (input.read_exact_at(bytes.as_mut_slice().as_mut_ref(), u64()).is_err())
                 return Err(TextError::Font);
-            auto added = add_source(c, rstd::move(bytes), candidate.pattern.index,
-                                    String::make(candidate.pattern.path.as_str()), false);
-            if (added.is_err())
-                return Err(added.unwrap_err());
-            source = Some(rstd::move(added).unwrap());
-            (*source)->data.pattern = android::copy_pattern(candidate.pattern);
+            auto path = String::make(candidate.pattern.path.as_str());
+            auto parsed = android::parse_source(c.config, rstd::move(bytes), candidate.pattern.index, path.as_str());
+            if (parsed.is_err())
+                return Err(parsed.unwrap_err());
+            auto data = rstd::move(parsed).unwrap();
+            data.pattern = android::copy_pattern(candidate.pattern);
+            source = Some(retain_source(c, rstd::move(data), rstd::move(path), false));
         }
     }
     auto loaded = c.font(source->clone(), size, bold && !platform::source_bold((*source)->data),

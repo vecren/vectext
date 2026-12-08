@@ -39,10 +39,11 @@ class AndroidShaper {
     }
 
   public:
-    AndroidShaper(JNIEnv *env, const Font &font) : env_(env), font_(font.native.java_font()) {}
+    AndroidShaper(JNIEnv *env, const android::Face &face) : env_(env), font_(face.java_font()) {}
 
-    auto prepare(const Font &font, slice<jchar> text, ref<str> language, bool ligatures) -> bool {
-        if (!font_ || !font.native.java_typeface())
+    auto prepare(const Font &font, const android::Face &face, slice<jchar> text, ref<str> language,
+                 bool ligatures) -> bool {
+        if (!font_ || !face.java_typeface())
             return false;
         const auto paint_type = env_->FindClass("android/graphics/Paint");
         const auto ctor = method(paint_type, "<init>", "()V");
@@ -90,7 +91,7 @@ class AndroidShaper {
         paint_ = env_->NewObject(paint_type, ctor);
         if (!paint_)
             return false;
-        env_->CallObjectMethod(paint_, typeface, font.native.java_typeface());
+        env_->CallObjectMethod(paint_, typeface, face.java_typeface());
         if (env_->ExceptionCheck())
             return false;
         env_->CallVoidMethod(paint_, size, jfloat(font.size));
@@ -275,12 +276,12 @@ auto map_glyphs(AndroidShaper &shaper, slice<AndroidShapeRange> ranges,
 
 } // namespace
 
-auto shape_latin(Font &font, slice<AndroidShapeCharacter> characters, ref<str> language,
+auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters, ref<str> language,
                  bool ligatures) -> Result<TextBuffer<ShapedGlyph>, TextError> {
     TextBuffer<ShapedGlyph> result(font.allocator.clone());
     if (characters.is_empty() || !font.size)
         return Ok(rstd::move(result));
-    auto guard = font.mutex.lock().unwrap();
+    auto state = font.native.lock().unwrap();
     android::Environment context;
     if (!context)
         return Err(TextError::Font);
@@ -306,8 +307,8 @@ auto shape_latin(Font &font, slice<AndroidShapeCharacter> characters, ref<str> l
         }
     }
     const auto length = jint(text.len().to_primitive());
-    AndroidShaper shaper(context.env, font);
-    if (!shaper.prepare(font, text.as_slice(), language, ligatures))
+    AndroidShaper shaper(context.env, state->face);
+    if (!shaper.prepare(font, state->face, text.as_slice(), language, ligatures))
         return Err(TextError::Font);
     const auto values = rstd_try(shaper.measure());
     TextBuffer<AndroidShapeRange> ranges(font.allocator.clone());

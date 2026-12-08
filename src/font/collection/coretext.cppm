@@ -107,8 +107,7 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold 
             auto status = coretext::source_metadata(data);
             if (status.is_err())
                 return Err(status.unwrap_err());
-            auto added = Arc<Source>::make(rstd::move(data), String(), false);
-            added->revision = c.counters.revision;
+            auto added = Arc<Source>::make(rstd::move(data), String(), false, c.counters.revision);
             c.all_sources.push(added.downgrade());
             source = Some(rstd::move(added));
         }

@@ -58,7 +58,7 @@ auto latin_shaping_character(Index cp) -> bool {
 }
 
 auto shape_run(ShapedText &output, slice<Character> source, Index start, Index end, const TextRequest &request,
-               Font &font, bool ligatures, Index limit) -> Result<bool, TextError> {
+               const Font &font, bool ligatures, Index limit) -> Result<bool, TextError> {
     const auto begin = source[usize(start)].begin;
     const auto length = source[usize(end - 1)].end - begin;
 #if __is_target_environment(android)

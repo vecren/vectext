@@ -7,9 +7,10 @@ import :types;
 using namespace rstd::prelude;
 namespace vectext {
 struct FontCollection::Impl {
-    Collection state;
-    Impl(FontCollectionOptions options, TextAllocator allocator)
-        : state(options.system_fonts, String::make(options.config_file), options.limits, rstd::move(allocator)) {}
+    rstd::sync::Mutex<Collection> state;
+    Impl(FontCollectionOptions options, TextAllocator allocator, platform::Config config)
+        : state(options.system_fonts, String::make(options.config_file), options.limits, rstd::move(allocator),
+                rstd::move(config)) {}
 };
 FontCollection::FontCollection(rstd::sync::Arc<Impl> impl) : impl_(rstd::move(impl)) {}
 FontCollection::FontCollection(const FontCollection &other) : impl_(other.impl_.clone()) {}
@@ -38,12 +39,11 @@ auto FontCollection::create(FontCollectionOptions options, TextAllocator allocat
         limits.font_instances > 16384 || limits.font_bytes > 1073741824 ||
         limits.bitmap_extent > 65536 || limits.bitmap_bytes > 1073741824)
         return Err(TextError::Limit);
-    auto impl = Arc<Impl>::make_in(allocator.clone(), options, rstd::move(allocator));
-    auto config = impl->state.make_config();
+    auto config = platform::make_config(options.system_fonts, options.config_file);
     if (config.is_err())
         return Err(config.unwrap_err());
-    impl->state.config = rstd::move(config).unwrap();
-    return Ok(FontCollection(rstd::move(impl)));
+    return Ok(FontCollection(Arc<Impl>::make_in(allocator.clone(), options, rstd::move(allocator),
+                                               rstd::move(config).unwrap())));
 }
 auto FontCollection::add_font(slice<unsigned char> bytes, Index face_index)
     -> Result<empty, TextError> {
@@ -54,34 +54,33 @@ auto FontCollection::add_font(slice<unsigned char> bytes, Index face_index)
 }
 auto FontCollection::register_font(slice<unsigned char> bytes, Index face_index, Option<FontMetrics> metrics)
     -> Result<FontSource, TextError> {
-    auto &state = impl_->state;
-    auto guard = state.mutex.lock().unwrap();
+    auto guard = impl_->state.lock().unwrap();
+    auto &state = *guard;
     if(metrics.is_some() && !metrics->valid())return Err(TextError::InvalidValue);
     if (bytes.len().to_primitive() > state.limits.font_bytes - state.source_bytes())
         return Err(TextError::Limit);
     auto owned = TextBuffer<u8>::with_capacity_in(bytes.len(), state.allocator.clone());
     for (auto byte : bytes)
         owned.push(u8(byte));
-    auto added = add_source(state, rstd::move(owned), face_index, String(), true);
+    auto added = add_source(state, rstd::move(owned), face_index, String(), true, metrics);
     if (added.is_err())
         return Err(added.unwrap_err());
-    auto source=rstd::move(added).unwrap();source->metrics=metrics;
+    auto source = rstd::move(added).unwrap();
     state.clear_cache();
     state.counters.revision = new_identity();
     return Ok(FontSource{state.id, source->id});
 }
 auto FontCollection::axes(FontSource handle) const -> Result<Vec<FontAxis>, TextError> {
-    auto &state = impl_->state;
-    auto guard = state.mutex.lock().unwrap();
-    auto source = state.registered(handle);
+    auto state = impl_->state.lock().unwrap();
+    auto source = state->registered(handle);
     if (source.is_none()) return Err(TextError::InvalidValue);
     auto result = (*source)->axes();
     if (result.is_err()) return Err(result.unwrap_err());
     return Ok(Vec<FontAxis>::from(result.unwrap()));
 }
 auto FontCollection::refresh() -> Result<empty, TextError> {
-    auto &state = impl_->state;
-    auto guard = state.mutex.lock().unwrap();
+    auto guard = impl_->state.lock().unwrap();
+    auto &state = *guard;
     auto config = state.make_config();
     if (config.is_err())
         return Err(config.unwrap_err());
@@ -91,13 +90,12 @@ auto FontCollection::refresh() -> Result<empty, TextError> {
     return Ok(empty{});
 }
 void FontCollection::clear_cache() {
-    auto &state = impl_->state;
-    auto guard = state.mutex.lock().unwrap();
-    state.clear_cache();
+    auto state = impl_->state.lock().unwrap();
+    state->clear_cache();
 }
 auto FontCollection::stats() const -> FontStats {
-    auto &state = impl_->state;
-    auto guard = state.mutex.lock().unwrap();
+    auto guard = impl_->state.lock().unwrap();
+    auto &state = *guard;
     auto stats = state.counters;
     stats.font_bytes = state.source_bytes();
     for (const auto &weak : state.instances)
@@ -120,8 +118,8 @@ SystemTextService::~SystemTextService() = default;
 auto SystemTextService::layout(TextRequest request) -> Result<TextLayout, TextError> {
     if (collection_.is_none())
         return Err(initialization_error_);
-    auto &state = collection_->impl_->state;
-    auto guard = state.mutex.lock().unwrap();
+    auto guard = collection_->impl_->state.lock().unwrap();
+    auto &state = *guard;
     auto built = build_layout(state, request);
     if (built.is_err())
         return Err(built.unwrap_err());
