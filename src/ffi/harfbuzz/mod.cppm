@@ -46,6 +46,8 @@ using ::hb_font_set_scale;
 using ::hb_font_set_variations;
 using ::hb_font_t;
 using ::hb_glyph_info_get_glyph_flags;
+using ::hb_font_get_glyph_extents;
+using ::hb_glyph_extents_t;
 using ::hb_language_from_string;
 using ::hb_ot_font_set_funcs;
 using ::hb_position_t;
@@ -57,4 +59,5 @@ using Face = Owner<hb_face_t, hb_face_destroy>;
 using Font = Owner<hb_font_t, hb_font_destroy>;
 using FontFunctions = Owner<hb_font_funcs_t, hb_font_funcs_destroy>;
 using Buffer = Owner<hb_buffer_t, hb_buffer_destroy>;
+inline constexpr int design_scale = 1024;
 } // namespace vectext::ffi::harfbuzz

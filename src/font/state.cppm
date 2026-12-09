@@ -1,3 +1,5 @@
+module;
+#include <rstd/macro.hpp>
 module vectext:font.state;
 import :font;
 import :layout;
@@ -66,7 +68,7 @@ struct Font {
     struct NativeState {
         platform::Face face;
 #if !__is_target_environment(android)
-        ffi::harfbuzz::Font shaper;
+        ffi::harfbuzz::Font design, shaper;
         Option<TextError> shaping_error;
         Scalar bold_advance{};
 #endif
@@ -80,6 +82,17 @@ struct Font {
     Vec<FontVariation> variations;
     GlyphRasterOptions raster_defaults;
     TextAllocator allocator;
+#if !__is_target_environment(android)
+    auto prepare_design(NativeState &state) const -> Result<ffi::harfbuzz::hb_font_t *, TextError>;
+#endif
+#if __is_target_os(linux) && !__is_target_environment(android)
+    auto prepare_colr(NativeState &state, Index glyph) const -> Result<ffi::harfbuzz::hb_font_t *, TextError> {
+        if (!state.face.has_colr_paint(glyph))
+            return Ok(static_cast<ffi::harfbuzz::hb_font_t *>(nullptr));
+        state.shaping_error = None();
+        return prepare_design(state);
+    }
+#endif
     Font(Arc<Source> source, Scalar size, Serial revision, TextLimits limits, bool embolden,
          Vec<FontVariation> variations, GlyphRasterOptions raster_defaults, TextAllocator allocator)
         : source(rstd::move(source)), size(size), embolden(embolden), revision(revision),
@@ -113,7 +126,15 @@ struct Font {
     auto measure_impl(Index glyph, bool for_layout) const -> Result<GlyphMetrics, TextError> {
         if (size == 0) return Ok(GlyphMetrics{});
         auto state = native.lock().unwrap();
-        auto value = [=]<class Native>(Native &face) {
+        auto value = [&]<class Native>(Native &face) -> Result<GlyphMetrics, TextError> {
+#if __is_target_os(linux) && !__is_target_environment(android)
+            if (for_layout && face.has_colr_paint(glyph)) {
+                auto design = rstd_try(prepare_colr(*state, glyph));
+                auto measured = face.layout_metrics(glyph, design);
+                if (state->shaping_error) return Err(*state->shaping_error);
+                return measured;
+            }
+#endif
             if constexpr (requires { face.layout_metrics(glyph); })
                 if (for_layout) return face.layout_metrics(glyph);
             return face.measure(glyph);
@@ -136,15 +157,31 @@ struct Font {
         auto state = native.lock().unwrap();
         return state->face.glyph_color(glyph);
     }
-    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options) const
+    auto color_uses_foreground(Index glyph) const -> bool {
+#if __is_target_os(linux) && !__is_target_environment(android)
+        return color_capable && native.lock().unwrap()->face.has_colr_paint(glyph);
+#else
+        (void)glyph;
+        return false;
+#endif
+    }
+    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options, GlyphForeground foreground = {}) const
         -> Result<Option<ColorGlyphBitmap>, TextError> {
         if (!color_capable) return Ok(None());
         auto state = native.lock().unwrap();
+#if __is_target_os(linux) && !__is_target_environment(android)
+        auto design = rstd_try(prepare_colr(*state, glyph));
+        auto result = state->face.rasterize_color(glyph, scale, options, allocator, design, foreground);
+        if (design && state->shaping_error) return Err(*state->shaping_error);
+        return result;
+#else
+        (void)foreground;
         return [=, this]<class Native>(Native &face) -> Result<Option<ColorGlyphBitmap>, TextError> {
             if constexpr (requires { face.rasterize_color(glyph, scale, options, allocator); })
                 return face.rasterize_color(glyph, scale, options, allocator);
             return Ok(None());
         }(state->face);
+#endif
     }
     auto outline(Index glyph) const -> Result<GlyphOutline, TextError> {
         if (size == 0) return Ok(GlyphOutline{});
@@ -154,24 +191,74 @@ struct Font {
     auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options = {}) const -> Result<GlyphBitmap, TextError> {
         if (size == 0) return Ok(GlyphBitmap{0, 0, {}, scale, {}});
         auto state = native.lock().unwrap();
-        auto value = rasterize_native(state->face, glyph, scale, options);
+        auto value = rasterize_native(*state, glyph, scale, options);
         if (value.is_err() || !embolden) return value;
         return embolden_bitmap(rstd::move(value).unwrap(),size/24,limits);
     }
 #if __is_target_os(linux) && !__is_target_environment(android)
     static constexpr bool supports_raster_options = true;
-    auto rasterize_native(platform::Face &face, Index glyph, Scalar scale, GlyphRasterOptions options) const
+    auto rasterize_native(NativeState &state, Index glyph, Scalar scale, GlyphRasterOptions options) const
         -> Result<GlyphBitmap, TextError> {
-        return face.rasterize(glyph, scale, options, allocator);
+        auto design = rstd_try(prepare_colr(state, glyph));
+        auto result = state.face.rasterize(glyph, scale, options, allocator, design);
+        if (design && state.shaping_error) return Err(*state.shaping_error);
+        return result;
     }
 #else
     static constexpr bool supports_raster_options = false;
-    auto rasterize_native(platform::Face &face, Index glyph, Scalar scale, GlyphRasterOptions) const
+    auto rasterize_native(NativeState &state, Index glyph, Scalar scale, GlyphRasterOptions) const
         -> Result<GlyphBitmap, TextError> {
-        return face.rasterize(glyph, scale, allocator);
+        return state.face.rasterize(glyph, scale, allocator);
     }
 #endif
 };
+#if !__is_target_environment(android)
+namespace {
+namespace hb = ffi::harfbuzz;
+auto reference_font_table(hb::hb_face_t *, hb::hb_tag_t tag, void *data) -> hb::hb_blob_t * {
+    auto &state = *static_cast<Font::NativeState *>(data);
+    auto result = state.face.font_table(tag);
+    if (result.is_err()) {
+        if (!state.shaping_error)
+            state.shaping_error = Some(result.unwrap_err());
+        return nullptr;
+    }
+    auto bytes = rstd::move(result).unwrap();
+    if (bytes.is_empty()) return nullptr;
+    return hb::hb_blob_create(reinterpret_cast<const char *>(bytes.as_slice().as_raw_ptr()),
+                              static_cast<unsigned>(bytes.len().to_primitive()),
+                              hb::HB_MEMORY_MODE_DUPLICATE, nullptr, nullptr);
+}
+}
+
+auto Font::prepare_design(NativeState &state) const -> Result<hb::hb_font_t *, TextError> {
+    if (state.design)
+        return Ok(state.design.get());
+    hb::Face face(hb::hb_face_create_for_tables(reference_font_table, &state, nullptr));
+    const auto glyph_count = hb::hb_face_get_glyph_count(face.get());
+    const auto units = hb::hb_face_get_upem(face.get());
+    if (state.shaping_error) return Err(*state.shaping_error);
+    if (!glyph_count || !units) return Err(TextError::Unsupported);
+
+    hb::Font design(hb::hb_font_create(face.get()));
+    hb::hb_ot_font_set_funcs(design.get());
+    const auto scale = size > 0 ? static_cast<int>(__builtin_round(size * hb::design_scale))
+                                : hb::design_scale;
+    hb::hb_font_set_scale(design.get(), scale, scale);
+    auto coordinates = rstd_try(state.face.current_variations());
+    if (!coordinates.is_empty()) {
+        TextBuffer<hb::hb_variation_t> coordinates_in_design(allocator.clone());
+        coordinates_in_design.reserve(coordinates.len());
+        for (auto coordinate : coordinates)
+            coordinates_in_design.push({coordinate.tag, static_cast<float>(coordinate.value)});
+        hb::hb_font_set_variations(design.get(), coordinates_in_design.as_slice().as_raw_ptr(),
+                                    static_cast<unsigned>(coordinates_in_design.len().to_primitive()));
+    }
+    if (state.shaping_error) return Err(*state.shaping_error);
+    state.design = rstd::move(design);
+    return Ok(state.design.get());
+}
+#endif
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
 struct FontconfigMatch {
     String family, language;

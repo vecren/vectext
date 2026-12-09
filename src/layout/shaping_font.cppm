@@ -30,22 +30,6 @@ auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters, ref<
     -> Result<TextBuffer<ShapedGlyph>, TextError>;
 #else
 namespace hb = ffi::harfbuzz;
-constexpr int shape_scale = 1024;
-
-auto reference_shape_table(hb::hb_face_t *, hb::hb_tag_t tag, void *data) -> hb::hb_blob_t * {
-    auto &state = *static_cast<Font::NativeState *>(data);
-    auto result = state.face.font_table(tag);
-    if (result.is_err()) {
-        if (!state.shaping_error)
-            state.shaping_error = Some(result.unwrap_err());
-        return nullptr;
-    }
-    auto bytes = rstd::move(result).unwrap();
-    if (bytes.is_empty()) return nullptr;
-    return hb::hb_blob_create(reinterpret_cast<const char *>(bytes.as_slice().as_raw_ptr()),
-                              static_cast<unsigned>(bytes.len().to_primitive()),
-                              hb::HB_MEMORY_MODE_DUPLICATE, nullptr, nullptr);
-}
 
 auto nominal_shape_advance(hb::hb_font_t *, void *data, hb::hb_codepoint_t glyph, void *)
     -> hb::hb_position_t {
@@ -59,7 +43,7 @@ auto nominal_shape_advance(hb::hb_font_t *, void *data, hb::hb_codepoint_t glyph
     auto advance = metrics->advance;
     if (advance > 0)
         advance += state.bold_advance;
-    const auto scaled = __builtin_round(advance * shape_scale);
+    const auto scaled = __builtin_round(advance * hb::design_scale);
     if (!finite(scaled) || scaled < INT_MIN || scaled > INT_MAX) {
         if (!state.shaping_error)
             state.shaping_error = Some(TextError::Limit);
@@ -69,28 +53,8 @@ auto nominal_shape_advance(hb::hb_font_t *, void *data, hb::hb_codepoint_t glyph
 }
 
 auto prepare_shaper(const Font &font, Font::NativeState &state) -> Result<hb::Font, TextError> {
-    hb::Face face(hb::hb_face_create_for_tables(reference_shape_table, &state, nullptr));
-    const auto glyph_count = hb::hb_face_get_glyph_count(face.get());
-    const auto units = hb::hb_face_get_upem(face.get());
-    if (state.shaping_error) return Err(*state.shaping_error);
-    if (!glyph_count || !units) return Err(TextError::Unsupported);
-
-    hb::Font design(hb::hb_font_create(face.get()));
-    hb::hb_ot_font_set_funcs(design.get());
-    const auto scale = font.size > 0 ? static_cast<int>(__builtin_round(font.size * shape_scale))
-                                    : shape_scale;
-    hb::hb_font_set_scale(design.get(), scale, scale);
-    auto coordinates = rstd_try(state.face.current_variations());
-    if (!coordinates.is_empty()) {
-        TextBuffer<hb::hb_variation_t> variations(font.allocator.clone());
-        variations.reserve(coordinates.len());
-        for (auto coordinate : coordinates)
-            variations.push({coordinate.tag, static_cast<float>(coordinate.value)});
-        hb::hb_font_set_variations(design.get(), variations.as_slice().as_raw_ptr(),
-                                    static_cast<unsigned>(variations.len().to_primitive()));
-    }
-
-    hb::Font shaper(hb::hb_font_create_sub_font(design.get()));
+    auto design = rstd_try(font.prepare_design(state));
+    hb::Font shaper(hb::hb_font_create_sub_font(design));
     hb::FontFunctions functions(hb::hb_font_funcs_create());
     // The same nominal advances still drive narrow layout and synthetic bold.
     hb::hb_font_funcs_set_glyph_h_advance_func(functions.get(), nominal_shape_advance, nullptr, nullptr);
@@ -141,7 +105,7 @@ auto shape_latin(const Font &font, ref<str> text, ref<str> language, bool ligatu
     if (count > font.limits.glyphs) return Err(TextError::Limit);
     if (count && (!infos || !positions)) return Err(TextError::Font);
     result.reserve(usize(count));
-    const Scalar unit = font.size > 0 ? 1.0 / shape_scale : 0;
+    const Scalar unit = font.size > 0 ? 1.0 / hb::design_scale : 0;
     for (unsigned i{}; i < count; ++i) {
         const auto cluster = infos[i].cluster;
         if (usize(cluster) >= length || !text->is_char_boundary(usize(cluster)) ||

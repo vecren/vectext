@@ -28,9 +28,14 @@ struct Rasterizer final : FontRasterizer {
         return font->rasterize(glyph, scale, options);
     }
     auto glyph_color(Index glyph) const -> GlyphColor override { return font->glyph_color(glyph); }
+    auto color_uses_foreground(Index glyph) const -> bool override { return font->color_uses_foreground(glyph); }
     auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options) const
         -> Result<Option<ColorGlyphBitmap>, TextError> override {
         return font->rasterize_color(glyph, scale, options);
+    }
+    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options, GlyphForeground foreground) const
+        -> Result<Option<ColorGlyphBitmap>, TextError> override {
+        return font->rasterize_color(glyph, scale, options, foreground);
     }
     auto outline(Index glyph) const -> Result<GlyphOutline, TextError> override { return font->outline(glyph); }
 };

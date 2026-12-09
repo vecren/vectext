@@ -2,11 +2,14 @@ module vectext:platform.freetype;
 import :font;
 import :layout;
 import :types;
+import :ffi.harfbuzz;
+import :platform.colr;
 import :platform.common;
 import vectext.ffi.freetype;
 using namespace rstd::prelude;
 namespace vectext::freetype {
 namespace ft = ffi::freetype;
+namespace hb = ffi::harfbuzz;
 struct VariationDescription {
     ft::FT_Library library;
     ft::FT_MM_Var *data{};
@@ -114,34 +117,6 @@ auto bitmap_coverage(const ft::FT_Bitmap &bitmap, TextLimits limits, const TextA
     return Ok(rstd::move(pixels));
 }
 
-auto bitmap_color(const ft::FT_Bitmap &bitmap, TextLimits limits, const TextAllocator &allocator)
-    -> Result<TextBuffer<unsigned char>, TextError> {
-    const auto row_bytes = Serial(bitmap.width) * 4;
-    if (bitmap.width > limits.bitmap_extent || bitmap.rows > limits.bitmap_extent ||
-        row_bytes * bitmap.rows > limits.bitmap_bytes)
-        return Err(TextError::Limit);
-    TextBuffer<unsigned char> rgba(allocator.clone());
-    if (!bitmap.width || !bitmap.rows) return Ok(rstd::move(rgba));
-    const auto pitch = bitmap.pitch < 0 ? -static_cast<rstd::int64_t>(bitmap.pitch) : bitmap.pitch;
-    if (!bitmap.buffer || static_cast<Serial>(pitch) < row_bytes) return Err(TextError::Raster);
-    rgba.reserve(usize(row_bytes * bitmap.rows));
-    for (Index y{}; y < bitmap.rows; ++y) {
-        auto row = bitmap.buffer + (bitmap.pitch < 0 ? bitmap.rows - 1 - y : y) * pitch;
-        for (Index x{}; x < bitmap.width; ++x) {
-            const auto *pixel = row + Serial(x) * 4;
-            const auto alpha = pixel[3];
-            for (int channel = 2; channel >= 0; --channel) {
-                const auto normalized = alpha ? Scalar(pixel[channel]) / alpha : 0;
-                const auto srgb = normalized > 1 ? 1 : normalized;
-                const auto linear = srgb <= .04045 ? srgb / 12.92 : __builtin_pow((srgb + .055) / 1.055, 2.4);
-                rgba.push(static_cast<unsigned char>(linear * alpha + .5));
-            }
-            rgba.push(static_cast<unsigned char>(alpha));
-        }
-    }
-    return Ok(rstd::move(rgba));
-}
-
 auto resize_strike(ColorGlyphBitmap bitmap, Scalar ratio, Scalar phase, TextLimits limits)
     -> Result<ColorGlyphBitmap, TextError> {
     if ((ratio == 1 && phase == 0) || !bitmap.width || !bitmap.height) return Ok(rstd::move(bitmap));
@@ -182,7 +157,7 @@ struct Face {
     ft::Face face;
     Scalar size{}, ascent{}, descent{}, height{};
     TextLimits limits;
-    enum class ColorKind { Monochrome, Layers, Bitmap, Unsupported };
+    enum class ColorKind { Monochrome, Layers, Bitmap, Paint, Unsupported };
     struct ColorGlyph {
         Index glyph{};
         ColorKind kind{};
@@ -260,12 +235,13 @@ struct Face {
     }
     auto glyph_color(Index glyph) -> GlyphColor {
         switch (lookup_color(glyph).kind) {
-        case ColorKind::Layers: case ColorKind::Bitmap: return GlyphColor::Color;
+        case ColorKind::Layers: case ColorKind::Bitmap: case ColorKind::Paint: return GlyphColor::Color;
         case ColorKind::Unsupported: return GlyphColor::Unsupported;
         case ColorKind::Monochrome: return GlyphColor::Monochrome;
         }
         return GlyphColor::Unsupported;
     }
+    auto has_colr_paint(Index glyph) -> bool { return lookup_color(glyph).kind == ColorKind::Paint; }
     auto inspect_color(Index glyph) -> ColorGlyph {
         auto native = face.get();
         auto bitmap_at = [&](int strike) -> Option<ColorGlyph> {
@@ -289,7 +265,7 @@ struct Face {
 
         ft::FT_OpaquePaint paint{};
         if (ft::FT_Get_Color_Glyph_Paint(native, glyph, ft::FT_COLOR_NO_ROOT_TRANSFORM, &paint))
-            return {glyph, ColorKind::Unsupported};
+            return {glyph, colr::available() ? ColorKind::Paint : ColorKind::Unsupported};
         ft::FT_LayerIterator iterator{};
         ft::FT_UInt layer{}, color{};
         if (ft::FT_Get_Color_Glyph_Layer(native, glyph, &layer, &color, &iterator))
@@ -372,12 +348,15 @@ struct Face {
         }
         return Ok(ink);
     }
-    auto layout_metrics(Index glyph) -> Result<GlyphMetrics, TextError> {
+    auto layout_metrics(Index glyph, hb::hb_font_t *design = nullptr) -> Result<GlyphMetrics, TextError> {
         if (glyph >= static_cast<Serial>(face->num_glyphs)) return Err(TextError::InvalidIndex);
         const auto color = lookup_color(glyph);
         auto value = measure(glyph, color);
         if (value.is_err() || color.kind == ColorKind::Bitmap) return value;
-        if (color.kind == ColorKind::Layers) {
+        if (color.kind == ColorKind::Paint && design) {
+            if (const auto ink = colr::bounds(design, glyph))
+                value->ink = *ink;
+        } else if (color.kind == ColorKind::Layers) {
             auto ink = layer_bounds(glyph, ft::FT_LOAD_NO_BITMAP | ft::FT_LOAD_NO_HINTING);
             if (ink.is_err()) return Err(ink.unwrap_err());
             value->ink = ink.unwrap();
@@ -425,11 +404,14 @@ struct Face {
             : options.hinting == GlyphHinting::Light ? ft::FT_LOAD_TARGET_LIGHT : ft::FT_LOAD_TARGET_NORMAL;
         return hinting | (options.autohint ? ft::FT_LOAD_FORCE_AUTOHINT : 0);
     }
-    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options, const TextAllocator &allocator)
+    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options, const TextAllocator &allocator,
+                         hb::hb_font_t *design = nullptr, GlyphForeground foreground = {})
         -> Result<Option<ColorGlyphBitmap>, TextError> {
         auto native = face.get();
         if (glyph >= static_cast<Serial>(native->num_glyphs)) return Err(TextError::InvalidIndex);
         const auto color = lookup_color(glyph);
+        if (color.kind == ColorKind::Paint)
+            return colr::rasterize(design, glyph, scale, options, foreground, limits, allocator);
         if (color.kind == ColorKind::Layers) {
             auto status = set_size(scale);
             if (status.is_err()) return Err(status.unwrap_err());
@@ -461,7 +443,7 @@ struct Face {
         const auto &slot = *native->glyph;
         if (slot.format != ft::FT_GLYPH_FORMAT_BITMAP || slot.bitmap.pixel_mode != ft::FT_PIXEL_MODE_BGRA)
             return Ok(None());
-        auto rgba = bitmap_color(slot.bitmap, limits, allocator);
+        auto rgba = bitmap_color(slot.bitmap.width, slot.bitmap.rows, slot.bitmap.buffer, slot.bitmap.pitch, limits, allocator);
         if (rgba.is_err()) return Err(rgba.unwrap_err());
         ColorGlyphBitmap bitmap{slot.bitmap.width, slot.bitmap.rows,
             {Scalar(slot.bitmap_left), -Scalar(slot.bitmap_top)}, scale, rstd::move(rgba).unwrap()};
@@ -473,26 +455,30 @@ struct Face {
         }
         return Ok(Some(rstd::move(bitmap)));
     }
-    auto color_coverage(Index glyph, Scalar scale, GlyphRasterOptions options, const TextAllocator &allocator)
-        -> Result<GlyphBitmap, TextError> {
-        auto result = rasterize_color(glyph, scale, options, allocator);
+    auto color_coverage(Result<Option<ColorGlyphBitmap>, TextError> result, const TextAllocator &allocator)
+        -> Result<Option<GlyphBitmap>, TextError> {
         if (result.is_err()) return Err(result.unwrap_err());
         auto bitmap = rstd::move(result).unwrap();
-        if (!bitmap) return Err(TextError::Unsupported);
-        GlyphBitmap coverage{bitmap->width, bitmap->height, bitmap->origin, scale,
+        if (!bitmap) return Ok(None());
+        GlyphBitmap coverage{bitmap->width, bitmap->height, bitmap->origin, bitmap->scale,
                              TextBuffer<unsigned char>(allocator.clone())};
         coverage.coverage.reserve(bitmap->rgba.len() / usize(4));
         for (usize i{3}; i < bitmap->rgba.len(); i += usize(4))
             coverage.coverage.push(static_cast<unsigned char>(bitmap->rgba[i]));
-        return Ok(rstd::move(coverage));
+        return Ok(Some(rstd::move(coverage)));
     }
-    auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options, const TextAllocator &allocator)
+    auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options, const TextAllocator &allocator,
+                   hb::hb_font_t *design = nullptr)
         -> Result<GlyphBitmap, TextError> {
         auto face = this->face.get();
         if (glyph >= static_cast<Serial>(face->num_glyphs))
             return Err(TextError::InvalidIndex);
-        if (!scalable)
-            return color_coverage(glyph, scale, options, allocator);
+        if (!scalable || design) {
+            auto coverage = color_coverage(rasterize_color(glyph, scale, options, allocator, design), allocator);
+            if (coverage.is_err()) return Err(coverage.unwrap_err());
+            if (auto bitmap = rstd::move(coverage).unwrap()) return Ok(rstd::move(*bitmap));
+            if (!scalable) return Err(TextError::Unsupported);
+        }
         auto size = set_size(scale);
         if (size.is_err())
             return Err(size.unwrap_err());
@@ -510,7 +496,12 @@ struct Face {
             return Err(TextError::Unsupported);
         if (color_capable && !face->glyph->outline.n_points) {
             const auto kind = glyph_color(glyph);
-            if (kind == GlyphColor::Color) return color_coverage(glyph, scale, options, allocator);
+            if (kind == GlyphColor::Color) {
+                auto coverage = color_coverage(rasterize_color(glyph, scale, options, allocator), allocator);
+                if (coverage.is_err()) return Err(coverage.unwrap_err());
+                if (auto bitmap = rstd::move(coverage).unwrap()) return Ok(rstd::move(*bitmap));
+                return Err(TextError::Unsupported);
+            }
             if (kind == GlyphColor::Unsupported) return Err(TextError::Unsupported);
             // A first metadata lookup may have replaced the loaded outline.
             return Ok(GlyphBitmap{0, 0, {}, scale, {}});

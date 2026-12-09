@@ -367,6 +367,11 @@ struct GlyphBitmap {
     TextBuffer<unsigned char> coverage;
 };
 enum class GlyphColor { Monochrome, Color, Unsupported };
+struct GlyphForeground {
+    // Opaque sRGB. Text opacity is applied when the glyph image is composited.
+    unsigned char r{}, g{}, b{};
+    auto operator==(const GlyphForeground &) const -> bool = default;
+};
 struct ColorGlyphBitmap {
     Index width{}, height{};
     Point origin;
@@ -397,9 +402,12 @@ struct FontRasterizer {
     }
     // Metadata only. Unsupported means the backend cannot produce color for this glyph or face.
     virtual auto glyph_color(Index) const -> GlyphColor { return GlyphColor::Monochrome; }
+    virtual auto color_uses_foreground(Index) const -> bool { return false; }
     // No color image leaves the caller free to request coverage instead.
     virtual auto rasterize_color(Index, Scalar, GlyphRasterOptions) const
         -> Result<Option<ColorGlyphBitmap>, TextError> { return Ok(None()); }
+    virtual auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options, GlyphForeground) const
+        -> Result<Option<ColorGlyphBitmap>, TextError> { return rasterize_color(glyph, scale, options); }
     virtual auto outline(Index) const -> Result<GlyphOutline, TextError> { return Err(TextError::Unsupported); }
 };
 class SystemTextService;
@@ -437,6 +445,7 @@ class FontInstance {
     auto id() const -> Serial { return data_->id; }
     auto name() const -> ref<str> { return data_->name.as_str(); }
     auto glyph_color(Index glyph) const -> GlyphColor { return data_->rasterizer->glyph_color(glyph); }
+    auto color_uses_foreground(Index glyph) const -> bool { return data_->rasterizer->color_uses_foreground(glyph); }
     // Coordinates are relative to the glyph baseline at the layout size, with Y pointing down.
     auto outline(Index glyph) const -> Result<GlyphOutline, TextError> { return data_->rasterizer->outline(glyph); }
     auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options = {}) const -> Result<GlyphBitmap, TextError> {
@@ -451,11 +460,11 @@ class FontInstance {
             return Err(TextError::Raster);
         return Ok(rstd::move(bitmap));
     }
-    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options = {}) const
+    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options = {}, GlyphForeground foreground = {}) const
         -> Result<Option<ColorGlyphBitmap>, TextError> {
         if (!finite(scale) || scale <= 0 || scale > 64 || !options.valid())
             return Err(TextError::InvalidValue);
-        auto result = data_->rasterizer->rasterize_color(glyph, scale, options);
+        auto result = data_->rasterizer->rasterize_color(glyph, scale, options, foreground);
         if (result.is_err()) return Err(result.unwrap_err());
         auto bitmap = rstd::move(result).unwrap();
         if (bitmap && (bitmap->scale != scale || !finite(bitmap->origin.x) || !finite(bitmap->origin.y) ||

@@ -3,12 +3,44 @@ module;
 module vectext:platform.common;
 import :types;
 import :layout;
+import :font.types;
 using namespace rstd::prelude;
 namespace vectext {
 struct GlyphMetrics {
     Scalar advance{};
     Rect ink;
 };
+inline auto color_bitmap_fits(Index width, Index height, const TextLimits &limits) -> bool {
+    return width <= limits.bitmap_extent && height <= limits.bitmap_extent &&
+           (!height || Serial(width) * 4 <= rstd::cmp::min(limits.bitmap_bytes, Serial(usize::MAX.to_primitive())) / height);
+}
+inline auto bitmap_color(Index width, Index height, const unsigned char *bytes, rstd::int64_t stride,
+                         const TextLimits &limits, const TextAllocator &allocator)
+    -> Result<TextBuffer<unsigned char>, TextError> {
+    if (!color_bitmap_fits(width, height, limits)) return Err(TextError::Limit);
+    const auto row_bytes = Serial(width) * 4;
+    TextBuffer<unsigned char> rgba(allocator.clone());
+    if (!width || !height) return Ok(rstd::move(rgba));
+    const auto pitch = stride < 0 ? -static_cast<rstd::int64_t>(stride) : stride;
+    if (!bytes || static_cast<Serial>(pitch) < row_bytes) return Err(TextError::Raster);
+    rgba.reserve(usize(row_bytes * height));
+    for (Index y{}; y < height; ++y) {
+        auto row = bytes + (stride < 0 ? height - 1 - y : y) * pitch;
+        for (Index x{}; x < width; ++x) {
+            const auto *pixel = row + Serial(x) * 4;
+            const auto alpha = pixel[3];
+            for (int channel = 2; channel >= 0; --channel) {
+                const auto normalized = alpha ? Scalar(pixel[channel]) / alpha : 0;
+                const auto srgb = normalized > 1 ? 1 : normalized;
+                const auto linear = srgb <= .04045 ? srgb / 12.92 : __builtin_pow((srgb + .055) / 1.055, 2.4);
+                rgba.push(static_cast<unsigned char>(linear * alpha + .5));
+            }
+            rgba.push(static_cast<unsigned char>(alpha));
+        }
+    }
+    return Ok(rstd::move(rgba));
+}
+
 struct GlyphOutlineBuilder {
     GlyphOutline outline;
     Option<TextError> error;

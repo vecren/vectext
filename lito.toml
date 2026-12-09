@@ -20,6 +20,7 @@ rtti = false
 [dependencies]
 liunicode = { version = "0.1.0" }
 rstd-std = { version = "0.1.5", pub = true }
+rstd-dlopn = { version = "0.1.11", condition = 'target.os == "linux"' }
 
 [external-dependencies.pkg-config]
 fontconfig = { module = "fontconfig", version = ">= 2.14", pub = true, condition = 'target.os != "macos" && target.os != "windows" && target.os != "android"' }
