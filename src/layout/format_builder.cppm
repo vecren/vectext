@@ -201,7 +201,9 @@ class TextFormatBuilder {
         tab_stop_distance(value);
         return rstd::move(*this);
     }
-    auto tab_stop_distance(Scalar value) & -> TextFormatBuilder & { return tab_stop_distance(Some(value)); }
+    auto tab_stop_distance(Scalar value) & -> TextFormatBuilder & {
+        return tab_stop_distance(Some(value));
+    }
     auto tab_stop_distance(Scalar value) && -> TextFormatBuilder {
         return rstd::move(*this).tab_stop_distance(Some(value));
     }

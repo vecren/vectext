@@ -112,8 +112,8 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold 
             source = Some(rstd::move(added));
         }
     }
-    auto loaded = c.font(source->clone(), size,bold && !platform::source_bold((*source)->data),
-                         variations);
+    auto loaded =
+        c.font(source->clone(), size, bold && !platform::source_bold((*source)->data), variations);
     if (loaded.is_err())
         return Err(loaded.unwrap_err());
     candidate.font = Some(rstd::move(loaded).unwrap());

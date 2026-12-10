@@ -71,8 +71,11 @@ TEST(VectextLayout, UnicodeMandatoryAndChineseBreaks) {
     const auto mixed = "中AV文"_str;
     auto latin = service.layout({.text = "AV"_str}).unwrap().logical_bounds().width;
     auto ideograph = service.layout({.text = "中"_str}).unwrap().logical_bounds().width;
-    auto wrapped = service.layout({.text = mixed, .width = Some(Scalar(rstd::cmp::max(latin, ideograph))),
-                                   .wrap = TextWrap::Word}).unwrap();
+    auto wrapped = service
+                       .layout({.text = mixed,
+                                .width = Some(Scalar(rstd::cmp::max(latin, ideograph))),
+                                .wrap = TextWrap::Word})
+                       .unwrap();
     ASSERT_EQ(wrapped.lines().len(), usize(3));
     EXPECT_EQ(wrapped.lines()[usize(1)].byte_start, 3u);
     EXPECT_EQ(wrapped.lines()[usize(1)].byte_end, 5u);
@@ -82,7 +85,8 @@ TEST(VectextLayout, GraphemesStayTogetherDuringWrapAndEllipsis) {
     auto service = fixed_service();
     for (const auto text : {"a\u0301b"_str, "👩‍💻b"_str, "中\uFE0Fb"_str}) {
         const auto boundaries = TextBoundaries::create(text).unwrap();
-        auto layout = service.layout({.text = text, .width = Some(0.0), .boundaries = &boundaries}).unwrap();
+        auto layout =
+            service.layout({.text = text, .width = Some(0.0), .boundaries = &boundaries}).unwrap();
         ASSERT_EQ(layout.lines().len(), usize(2));
         EXPECT_EQ(layout.boundaries().identity(), boundaries.identity());
         EXPECT_EQ(layout.lines()[usize()].byte_end, boundaries.graphemes()[usize(1)]);
@@ -91,17 +95,29 @@ TEST(VectextLayout, GraphemesStayTogetherDuringWrapAndEllipsis) {
 
     const auto text = "a\u0301b"_str;
     const Index inside = 1;
-    auto breaks = TextLineBreaks::create(text, slice<Index>::from_raw_parts(&inside, usize(1))).unwrap();
-    auto explicit_breaks = service.layout({.text = text, .width = Some(0.0), .wrap = TextWrap::Word,
-                                           .line_breaks = breaks}).unwrap();
+    auto breaks =
+        TextLineBreaks::create(text, slice<Index>::from_raw_parts(&inside, usize(1))).unwrap();
+    auto explicit_breaks =
+        service
+            .layout(
+                {.text = text, .width = Some(0.0), .wrap = TextWrap::Word, .line_breaks = breaks})
+            .unwrap();
     EXPECT_EQ(explicit_breaks.lines().len(), usize(1));
     EXPECT_EQ(explicit_breaks.line_breaks(), breaks);
 
     constexpr Scalar spacing = 2;
-    auto width = service.layout({.text = "中…"_str, .character_spacing = spacing}).unwrap().logical_bounds().width;
-    auto ellipsis = service.layout({.text = "中\uFE0Fb\nc"_str, .width = Some(width), .wrap = TextWrap::None,
-                                    .max_lines = 1, .overflow = TextOverflow::Ellipsis,
-                                    .character_spacing = spacing}).unwrap();
+    auto width = service.layout({.text = "中…"_str, .character_spacing = spacing})
+                     .unwrap()
+                     .logical_bounds()
+                     .width;
+    auto ellipsis = service
+                        .layout({.text = "中\uFE0Fb\nc"_str,
+                                 .width = Some(width),
+                                 .wrap = TextWrap::None,
+                                 .max_lines = 1,
+                                 .overflow = TextOverflow::Ellipsis,
+                                 .character_spacing = spacing})
+                        .unwrap();
     ASSERT_TRUE(ellipsis.hidden_range().is_some());
     EXPECT_EQ(ellipsis.hidden_range()->start, 0u);
     EXPECT_EQ(ellipsis.glyphs().len(), usize(1));
@@ -159,10 +175,13 @@ TEST(VectextLayout, LimitedBreakRules) {
 
 TEST(VectextLayout, CharacterWrapUsesTheLastFittingClusterInsteadOfTheLastWordBreak) {
     auto service = fixed_service();
-    const auto width = service.layout({.text = "a-b"_str, .wrap = TextWrap::None}).unwrap().logical_bounds().width;
+    const auto width =
+        service.layout({.text = "a-b"_str, .wrap = TextWrap::None}).unwrap().logical_bounds().width;
     TextRequest request{.text = "a-bbb"_str, .width = Some(width + .1)};
     const Index preferred = 2;
-    request.line_breaks = TextLineBreaks::create(request.text, slice<Index>::from_raw_parts(&preferred, usize(1))).unwrap();
+    request.line_breaks =
+        TextLineBreaks::create(request.text, slice<Index>::from_raw_parts(&preferred, usize(1)))
+            .unwrap();
     auto word = service.layout(request).unwrap();
     EXPECT_EQ(word.lines()[usize()].byte_end, 2u);
 
@@ -176,7 +195,9 @@ TEST(VectextLayout, CharacterWrapUsesTheLastFittingClusterInsteadOfTheLastWordBr
 
     for (const auto text : {"a\u0301b"_str, "👩‍💻b"_str, "中\uFE0Fb"_str}) {
         const auto boundaries = TextBoundaries::create(text).unwrap();
-        const auto laid_out = service.layout({.text = text, .width = Some(0.0), .wrap = TextWrap::Character}).unwrap();
+        const auto laid_out =
+            service.layout({.text = text, .width = Some(0.0), .wrap = TextWrap::Character})
+                .unwrap();
         ASSERT_EQ(laid_out.lines().len(), usize(2));
         EXPECT_EQ(laid_out.lines()[usize()].byte_end, boundaries.graphemes()[usize(1)]);
         EXPECT_EQ(laid_out.lines()[usize(1)].byte_start, boundaries.graphemes()[usize(1)]);

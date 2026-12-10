@@ -34,7 +34,8 @@ struct ShapedText {
 };
 
 inline void unite(Rect &target, Rect other) {
-    if (other.width == 0 || other.height == 0) return;
+    if (other.width == 0 || other.height == 0)
+        return;
     if (target.width == 0 || target.height == 0) {
         target = other;
         return;
@@ -47,18 +48,22 @@ inline void unite(Rect &target, Rect other) {
 }
 
 auto latin_shaping_character(Index cp) -> bool {
-    if (cp < 0x80) return cp >= 0x20 && cp < 0x7f;
+    if (cp < 0x80)
+        return cp >= 0x20 && cp < 0x7f;
     constexpr u16 latn[]{u16('L'), u16('a'), u16('t'), u16('n')};
     constexpr u16 zinh[]{u16('Z'), u16('i'), u16('n'), u16('h')};
     static const auto latin = liunicode::property(liunicode::PropertyGroup::Script,
-                                                 slice<u16>::from_raw_parts(latn, usize(4))).unwrap();
-    static const auto inherited =
-        liunicode::property(liunicode::PropertyGroup::Script, slice<u16>::from_raw_parts(zinh, usize(4))).unwrap();
+                                                  slice<u16>::from_raw_parts(latn, usize(4)))
+                                  .unwrap();
+    static const auto inherited = liunicode::property(liunicode::PropertyGroup::Script,
+                                                      slice<u16>::from_raw_parts(zinh, usize(4)))
+                                      .unwrap();
     return latin.contains(cp) || inherited.contains(cp);
 }
 
-auto shape_run(ShapedText &output, slice<Character> source, Index start, Index end, const TextRequest &request,
-               const Font &font, bool ligatures, Index limit) -> Result<bool, TextError> {
+auto shape_run(ShapedText &output, slice<Character> source, Index start, Index end,
+               const TextRequest &request, const Font &font, bool ligatures, Index limit)
+    -> Result<bool, TextError> {
     const auto begin = source[usize(start)].begin;
     const auto length = source[usize(end - 1)].end - begin;
 #if __is_target_environment(android)
@@ -66,7 +71,8 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
     characters.reserve(usize(end - start));
     for (Index i = start; i < end; ++i) {
         const auto &character = source[usize(i)];
-        characters.push({character.code, character.begin - begin, character.glyph, character.cluster_end});
+        characters.push(
+            {character.code, character.begin - begin, character.glyph, character.cluster_end});
     }
     auto shaped = shape_latin(font, characters.as_slice(), request.language, ligatures);
 #else
@@ -81,7 +87,8 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
     const auto glyphs = rstd_try(rstd::move(shaped));
     if (glyphs.is_empty() || glyphs[usize()].cluster != 0)
         return Ok(false);
-    if (output.glyphs.len() + glyphs.len() > usize(limit)) return Err(TextError::Limit);
+    if (output.glyphs.len() + glyphs.len() > usize(limit))
+        return Err(TextError::Limit);
 
     TextBuffer<Character> clusters(font.allocator.clone());
     TextBuffer<LayoutGlyph> placements(font.allocator.clone());
@@ -90,7 +97,8 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
     for (usize first{}; first < glyphs.len();) {
         const auto offset = glyphs[first].cluster;
         auto next = first + usize(1);
-        while (next < glyphs.len() && glyphs[next].cluster == offset) ++next;
+        while (next < glyphs.len() && glyphs[next].cluster == offset)
+            ++next;
         const auto after = next < glyphs.len() ? glyphs[next].cluster : length;
         if (after <= offset || after > length || source[usize(at)].begin != begin + offset)
             return Ok(false);
@@ -101,8 +109,10 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
         cluster.ink = {};
         cluster.reshape_before = first != usize() && glyphs[first].unsafe_to_break;
         const auto cluster_start = at;
-        while (at < end && source[usize(at)].end <= begin + after) ++at;
-        if (at == cluster_start || source[usize(at - 1)].end != begin + after || !source[usize(at - 1)].cluster_end)
+        while (at < end && source[usize(at)].end <= begin + after)
+            ++at;
+        if (at == cluster_start || source[usize(at - 1)].end != begin + after ||
+            !source[usize(at - 1)].cluster_end)
             return Ok(false);
         const auto &last = source[usize(at - 1)];
         cluster.end = last.end;
@@ -111,7 +121,8 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
         cluster.soft_break = last.soft_break;
         for (auto i = first; i < next; ++i) {
             const auto &glyph = glyphs[i];
-            if (!glyph.glyph || !finite(glyph.advance) || !finite(glyph.offset.x) || !finite(glyph.offset.y))
+            if (!glyph.glyph || !finite(glyph.advance) || !finite(glyph.offset.x) ||
+                !finite(glyph.offset.y))
                 return Ok(false);
             auto ink = original.ink;
             if (glyph.glyph != original.glyph) {
@@ -132,18 +143,23 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
         clusters.push(rstd::move(cluster));
         first = next;
     }
-    for (const auto &glyph : placements) output.glyphs.push(LayoutGlyph(glyph));
-    for (const auto &cluster : clusters) output.characters.push(Character(cluster));
+    for (const auto &glyph : placements)
+        output.glyphs.push(LayoutGlyph(glyph));
+    for (const auto &cluster : clusters)
+        output.characters.push(Character(cluster));
     return Ok(true);
 }
 
 auto shape_characters(slice<Character> source, const TextRequest &request, slice<Arc<Font>> fonts,
-                      Index limit, const TextAllocator &allocator) -> Result<ShapedText, TextError> {
-    ShapedText output{TextBuffer<Character>(allocator.clone()), TextBuffer<LayoutGlyph>(allocator.clone())};
+                      Index limit, const TextAllocator &allocator)
+    -> Result<ShapedText, TextError> {
+    ShapedText output{TextBuffer<Character>(allocator.clone()),
+                      TextBuffer<LayoutGlyph>(allocator.clone())};
     output.characters.reserve(source.len());
     const auto count = Index(source.len().to_primitive());
     auto eligible = [&](const Character &c) {
-        return !c.newline && !c.tab && !c.missing && c.object == ~Index{} && latin_shaping_character(c.code);
+        return !c.newline && !c.tab && !c.missing && c.object == ~Index{} &&
+               latin_shaping_character(c.code);
     };
     for (Index start{}; start < count;) {
         const auto &first = source[usize(start)];
@@ -156,8 +172,8 @@ auto shape_characters(slice<Character> source, const TextRequest &request, slice
             while (end > start && !source[usize(end - 1)].cluster_end)
                 --end;
             if (end > start + 1 &&
-                rstd_try(shape_run(output, source, start, end, request, *fonts[usize(first.font)], first.tracking == 0,
-                                   limit))) {
+                rstd_try(shape_run(output, source, start, end, request, *fonts[usize(first.font)],
+                                   first.tracking == 0, limit))) {
                 start = end;
                 continue;
             }

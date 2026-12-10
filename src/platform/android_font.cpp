@@ -342,7 +342,8 @@ auto Face::outline(Index glyph, const TextAllocator &) const -> Result<GlyphOutl
                                                      : TextError::InvalidIndex);
 }
 
-auto Face::rasterize(Index glyph, Scalar scale, const TextAllocator &allocator) -> Result<GlyphBitmap, TextError> {
+auto Face::rasterize(Index glyph, Scalar scale, const TextAllocator &allocator)
+    -> Result<GlyphBitmap, TextError> {
     const auto size = size_ * scale;
     if (!finite(size) || size <= 0 || size > __FLT_MAX__)
         return Err(TextError::Limit);

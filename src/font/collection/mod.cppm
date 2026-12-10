@@ -28,7 +28,8 @@ auto primary_candidate(Collection &, FontCandidates &choices) -> Result<Candidat
 }
 #else
 using FontCandidates = FontconfigCandidates;
-auto primary_candidate(Collection &collection, FontCandidates &choices) -> Result<Candidate *, TextError> {
+auto primary_candidate(Collection &collection, FontCandidates &choices)
+    -> Result<Candidate *, TextError> {
     return choices.primary(collection);
 }
 #endif
@@ -98,8 +99,8 @@ auto resolver(Collection &collection, TextRequest request) -> Result<FontResolve
         return Err(TextError::InvalidValue);
     auto choices = rstd_try(candidates(collection, request));
     auto *first = rstd_try(primary_candidate(collection, choices));
-    auto primary = rstd_try(candidate_font(collection, *first, request.size, request.bold,
-                                          request.variations));
+    auto primary = rstd_try(
+        candidate_font(collection, *first, request.size, request.bold, request.variations));
     return Ok(FontResolver{rstd::move(choices), rstd::move(primary), request});
 }
 } // namespace vectext

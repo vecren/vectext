@@ -48,7 +48,8 @@ class Face {
     }
     auto measure(Index glyph) -> Result<GlyphMetrics, TextError>;
     auto outline(Index glyph, const TextAllocator &) const -> Result<GlyphOutline, TextError>;
-    auto rasterize(Index glyph, Scalar scale, const TextAllocator &) -> Result<GlyphBitmap, TextError>;
+    auto rasterize(Index glyph, Scalar scale, const TextAllocator &)
+        -> Result<GlyphBitmap, TextError>;
     auto java_font() const -> jobject { return font_.get(); }
     auto java_typeface() const -> jobject { return typeface_.get(); }
 };

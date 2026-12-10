@@ -219,15 +219,21 @@ TEST(Vectext, TypographicBoundsExcludeTrailingLeading) {
 }
 TEST(Vectext, RangeBoxes) {
     auto service = fixed_service();
-    auto layout = service.layout({.text = "a中 b\ncd"_str, .width = Some(120.0), .alignment = TextAlignment::Right}).unwrap();
+    auto layout =
+        service
+            .layout(
+                {.text = "a中 b\ncd"_str, .width = Some(120.0), .alignment = TextAlignment::Right})
+            .unwrap();
     auto boxes = layout.range_boxes({1, 8}).unwrap();
     ASSERT_EQ(boxes.len(), usize(2));
     auto left = layout.caret(1).unwrap().bounds.x;
     auto right = layout.caret(6).unwrap().bounds.x;
     EXPECT_EQ(boxes[usize()].line, 0u);
-    EXPECT_EQ(boxes[usize()].bounds, (Rect{left, 0, right - left, layout.lines()[usize()].logical.height}));
+    EXPECT_EQ(boxes[usize()].bounds,
+              (Rect{left, 0, right - left, layout.lines()[usize()].logical.height}));
     EXPECT_EQ(boxes[usize()].baseline, layout.lines()[usize()].baseline);
-    EXPECT_EQ(boxes[usize(1)].bounds.x, layout.caret(8).unwrap().bounds.x - layout.glyphs()[usize(4)].advance);
+    EXPECT_EQ(boxes[usize(1)].bounds.x,
+              layout.caret(8).unwrap().bounds.x - layout.glyphs()[usize(4)].advance);
     EXPECT_EQ(boxes[usize(1)].bounds.width, layout.glyphs()[usize(4)].advance);
     EXPECT_TRUE(layout.range_boxes({6, 6}).unwrap().is_empty());
     EXPECT_TRUE(layout.range_boxes({6, 7}).unwrap().is_empty());
@@ -237,27 +243,64 @@ TEST(Vectext, RangeBoxes) {
     EXPECT_EQ(layout.range_boxes({9, 9}).unwrap().len(), usize());
 }
 TEST(Vectext, OverflowParagraphAlignment) {
-    auto service=fixed_service();auto text="1,000~100K"_str;
-    auto natural=service.layout({.text=text,.wrap=TextWrap::None}).unwrap();auto width=natural.lines()[usize()].logical.width;
-    TextRequest request{.text=text,.width=Some(width/2),.wrap=TextWrap::None,.alignment=TextAlignment::Right};
-    auto right=service.layout(request).unwrap();ASSERT_EQ(right.lines().len(),usize(1));auto shift=-width/2;
-    EXPECT_TRUE(near(right.lines()[usize()].logical.x,shift));EXPECT_TRUE(near(right.logical_bounds().x,shift));EXPECT_TRUE(near(right.logical_bounds().width,width));
-    EXPECT_TRUE(near(right.glyphs()[usize()].position.x-natural.glyphs()[usize()].position.x,shift));
-    EXPECT_TRUE(near(right.caret(0).unwrap().bounds.x,shift));EXPECT_TRUE(near(right.caret(Index(text->len().to_primitive())).unwrap().bounds.x,width/2));
-    auto boxes=right.range_boxes({0,Index(text->len().to_primitive())}).unwrap();ASSERT_EQ(boxes.len(),usize(1));EXPECT_TRUE(near(boxes[usize()].bounds.x,shift));EXPECT_TRUE(near(boxes[usize()].bounds.width,width));
-    EXPECT_EQ(right.hit({shift+.1,right.lines()[usize()].baseline/2}).unwrap().byte_index,0u);
-    request.alignment=TextAlignment::Center;auto center=service.layout(request).unwrap();EXPECT_TRUE(near(center.lines()[usize()].logical.x,-width/4));
-    request.alignment=TextAlignment::End;EXPECT_TRUE(near(service.layout(request)->lines()[usize()].logical.x,shift));
-    request.width=Some(width*2);auto fits=service.layout(request).unwrap();EXPECT_TRUE(near(fits.lines()[usize()].logical.x,width));EXPECT_EQ(fits.logical_bounds().x,0);
-    request.width=None();auto unconstrained=service.layout(request).unwrap();EXPECT_EQ(unconstrained.lines()[usize()].logical.x,0);EXPECT_TRUE(near(unconstrained.logical_bounds().width,width));
+    auto service = fixed_service();
+    auto text = "1,000~100K"_str;
+    auto natural = service.layout({.text = text, .wrap = TextWrap::None}).unwrap();
+    auto width = natural.lines()[usize()].logical.width;
+    TextRequest request{.text = text,
+                        .width = Some(width / 2),
+                        .wrap = TextWrap::None,
+                        .alignment = TextAlignment::Right};
+    auto right = service.layout(request).unwrap();
+    ASSERT_EQ(right.lines().len(), usize(1));
+    auto shift = -width / 2;
+    EXPECT_TRUE(near(right.lines()[usize()].logical.x, shift));
+    EXPECT_TRUE(near(right.logical_bounds().x, shift));
+    EXPECT_TRUE(near(right.logical_bounds().width, width));
+    EXPECT_TRUE(
+        near(right.glyphs()[usize()].position.x - natural.glyphs()[usize()].position.x, shift));
+    EXPECT_TRUE(near(right.caret(0).unwrap().bounds.x, shift));
+    EXPECT_TRUE(near(right.caret(Index(text->len().to_primitive())).unwrap().bounds.x, width / 2));
+    auto boxes = right.range_boxes({0, Index(text->len().to_primitive())}).unwrap();
+    ASSERT_EQ(boxes.len(), usize(1));
+    EXPECT_TRUE(near(boxes[usize()].bounds.x, shift));
+    EXPECT_TRUE(near(boxes[usize()].bounds.width, width));
+    EXPECT_EQ(right.hit({shift + .1, right.lines()[usize()].baseline / 2}).unwrap().byte_index, 0u);
+    request.alignment = TextAlignment::Center;
+    auto center = service.layout(request).unwrap();
+    EXPECT_TRUE(near(center.lines()[usize()].logical.x, -width / 4));
+    request.alignment = TextAlignment::End;
+    EXPECT_TRUE(near(service.layout(request)->lines()[usize()].logical.x, shift));
+    request.width = Some(width * 2);
+    auto fits = service.layout(request).unwrap();
+    EXPECT_TRUE(near(fits.lines()[usize()].logical.x, width));
+    EXPECT_EQ(fits.logical_bounds().x, 0);
+    request.width = None();
+    auto unconstrained = service.layout(request).unwrap();
+    EXPECT_EQ(unconstrained.lines()[usize()].logical.x, 0);
+    EXPECT_TRUE(near(unconstrained.logical_bounds().width, width));
 }
 TEST(Vectext, InlineOverflowAlignment) {
-    auto service=fixed_service();auto text="A\uFFFCB"_str;TextInlineObject object{{1,4},30,25,10,{-2,-31,32,35}};
-    auto objects=TextInlineObjects::create(text,slice<TextInlineObject>::from_raw_parts(&object,usize(1))).unwrap();
-    TextRequest request{.text=text,.wrap=TextWrap::None,.inline_objects=objects};auto natural=service.layout(request).unwrap();auto width=natural.logical_bounds().width;
-    request.width=Some(width/2);request.alignment=TextAlignment::Right;auto aligned=service.layout(request).unwrap();auto box=aligned.inline_boxes()[usize()];
-    EXPECT_TRUE(near(box.logical.x-natural.inline_boxes()[usize()].logical.x,-width/2));EXPECT_TRUE(near(box.ink.x-natural.inline_boxes()[usize()].ink.x,-width/2));
-    EXPECT_TRUE(near(aligned.caret(1).unwrap().bounds.x,box.logical.x));auto ranges=aligned.range_boxes({1,4}).unwrap();ASSERT_EQ(ranges.len(),usize(1));EXPECT_EQ(ranges[usize()].bounds.x,box.logical.x);EXPECT_EQ(ranges[usize()].bounds.width,30);
+    auto service = fixed_service();
+    auto text = "A\uFFFCB"_str;
+    TextInlineObject object{{1, 4}, 30, 25, 10, {-2, -31, 32, 35}};
+    auto objects =
+        TextInlineObjects::create(text, slice<TextInlineObject>::from_raw_parts(&object, usize(1)))
+            .unwrap();
+    TextRequest request{.text = text, .wrap = TextWrap::None, .inline_objects = objects};
+    auto natural = service.layout(request).unwrap();
+    auto width = natural.logical_bounds().width;
+    request.width = Some(width / 2);
+    request.alignment = TextAlignment::Right;
+    auto aligned = service.layout(request).unwrap();
+    auto box = aligned.inline_boxes()[usize()];
+    EXPECT_TRUE(near(box.logical.x - natural.inline_boxes()[usize()].logical.x, -width / 2));
+    EXPECT_TRUE(near(box.ink.x - natural.inline_boxes()[usize()].ink.x, -width / 2));
+    EXPECT_TRUE(near(aligned.caret(1).unwrap().bounds.x, box.logical.x));
+    auto ranges = aligned.range_boxes({1, 4}).unwrap();
+    ASSERT_EQ(ranges.len(), usize(1));
+    EXPECT_EQ(ranges[usize()].bounds.x, box.logical.x);
+    EXPECT_EQ(ranges[usize()].bounds.width, 30);
 }
 TEST(Vectext, RangeBoxesWrapAndHidden) {
     auto service = fixed_service();
@@ -270,14 +313,16 @@ TEST(Vectext, RangeBoxesWrapAndHidden) {
         EXPECT_TRUE(near(boxes[i].bounds.width, layout.lines()[i].logical.width));
         EXPECT_EQ(boxes[i].bounds.y, layout.lines()[i].logical.y);
     }
-    request.max_lines = 1; request.overflow = TextOverflow::ThreeDots;
+    request.max_lines = 1;
+    request.overflow = TextOverflow::ThreeDots;
     auto clipped = service.layout(request).unwrap();
     ASSERT_TRUE(clipped.hidden_range().is_some());
     auto cut = clipped.hidden_range()->start;
     EXPECT_TRUE(clipped.range_boxes({cut, 11}).unwrap().is_empty());
     auto visible = clipped.range_boxes({0, 11}).unwrap();
     ASSERT_EQ(visible.len(), usize(1));
-    EXPECT_TRUE(near(visible[usize()].bounds.width, clipped.caret(cut, TextAffinity::Upstream).unwrap().bounds.x));
+    EXPECT_TRUE(near(visible[usize()].bounds.width,
+                     clipped.caret(cut, TextAffinity::Upstream).unwrap().bounds.x));
     EXPECT_TRUE(visible[usize()].bounds.width < clipped.logical_bounds().width);
     EXPECT_TRUE(service.layout({.text = ""_str}).unwrap().range_boxes({0, 0}).unwrap().is_empty());
 }
@@ -288,24 +333,35 @@ TEST(Vectext, LatinKerningAndWrappedAdvances) {
     const auto right = service.layout({.text = "V"_str, .size = 32}).unwrap();
     const auto pair = service.layout({.text = "AV"_str, .size = 32}).unwrap();
     ASSERT_EQ(pair.glyphs().len(), usize(2));
-    EXPECT_LT(pair.logical_bounds().width, left.logical_bounds().width + right.logical_bounds().width);
+    EXPECT_LT(pair.logical_bounds().width,
+              left.logical_bounds().width + right.logical_bounds().width);
     EXPECT_LT(pair.glyphs()[usize(1)].position.x, right.logical_bounds().width);
-    const auto wrapped = service.layout({.text = "AV"_str, .size = 32,
-        .width = Some(Scalar(pair.glyphs()[usize()].advance))}).unwrap();
+    const auto wrapped = service
+                             .layout({.text = "AV"_str,
+                                      .size = 32,
+                                      .width = Some(Scalar(pair.glyphs()[usize()].advance))})
+                             .unwrap();
     ASSERT_EQ(wrapped.lines().len(), usize(2));
     EXPECT_EQ(wrapped.lines()[usize()].byte_end, 1u);
     EXPECT_TRUE(near(wrapped.lines()[usize()].logical.width, left.logical_bounds().width));
     EXPECT_TRUE(near(wrapped.lines()[usize(1)].logical.width, right.logical_bounds().width));
     const auto double_a = service.layout({.text = "AA"_str, .size = 32}).unwrap();
-    const auto triple_a = service.layout({.text = "AAA"_str, .size = 32,
-        .width = Some(Scalar(double_a.logical_bounds().width))}).unwrap();
+    const auto triple_a = service
+                              .layout({.text = "AAA"_str,
+                                       .size = 32,
+                                       .width = Some(Scalar(double_a.logical_bounds().width))})
+                              .unwrap();
     ASSERT_EQ(triple_a.lines().len(), usize(2));
     EXPECT_EQ(triple_a.lines()[usize()].byte_end, 2u);
     EXPECT_TRUE(near(triple_a.lines()[usize()].logical.width, double_a.logical_bounds().width));
     const auto single_line = service.layout({.text = "AA\u2026"_str, .size = 32}).unwrap();
-    const auto ellipsis = service.layout({.text = "AAAAAA"_str, .size = 32,
-        .width = Some(Scalar(single_line.logical_bounds().width)), .max_lines = 1,
-        .overflow = TextOverflow::Ellipsis}).unwrap();
+    const auto ellipsis = service
+                              .layout({.text = "AAAAAA"_str,
+                                       .size = 32,
+                                       .width = Some(Scalar(single_line.logical_bounds().width)),
+                                       .max_lines = 1,
+                                       .overflow = TextOverflow::Ellipsis})
+                              .unwrap();
     ASSERT_TRUE(ellipsis.hidden_range());
     EXPECT_EQ(ellipsis.hidden_range()->start, 2u);
     EXPECT_TRUE(near(ellipsis.logical_bounds().width, single_line.logical_bounds().width));
@@ -326,9 +382,11 @@ TEST(Vectext, LatinLigaturesKeepLogicalCaretsAndClusterGeometry) {
     const auto boxes = layout.range_boxes({1, 2}).unwrap();
     ASSERT_EQ(boxes.len(), usize(1));
     EXPECT_TRUE(near(boxes[usize()].bounds.width, layout.logical_bounds().width));
-    const auto spaced = service.layout({.text = "fi"_str, .size = 32, .character_spacing = 2}).unwrap();
+    const auto spaced =
+        service.layout({.text = "fi"_str, .size = 32, .character_spacing = 2}).unwrap();
     EXPECT_EQ(spaced.glyphs().len(), usize(2));
-    const auto narrow = service.layout({.text = "fi"_str, .size = 32, .width = Some(Scalar(1))}).unwrap();
+    const auto narrow =
+        service.layout({.text = "fi"_str, .size = 32, .width = Some(Scalar(1))}).unwrap();
     ASSERT_EQ(narrow.lines().len(), usize(1));
     EXPECT_EQ(narrow.lines()[usize()].byte_end, 2u);
 }
@@ -340,7 +398,8 @@ TEST(Vectext, LatinMarkPlacementWithinMixedText) {
     EXPECT_EQ(layout.missing_glyphs(), 0u);
     bool positioned{};
     for (const auto &glyph : layout.glyphs()) {
-        if (glyph.byte_start != 0) continue;
+        if (glyph.byte_start != 0)
+            continue;
         EXPECT_EQ(glyph.byte_end, 3u);
         positioned |= glyph.position.y != layout.lines()[usize()].baseline || glyph.x_offset != 0;
     }
@@ -353,76 +412,156 @@ TEST(Vectext, LatinMarkPlacementWithinMixedText) {
 }
 TEST(Vectext, InlineObjectPreparation) {
     auto text = String::make("aé\uFFFC\uFFFC"_str);
-    TextInlineObject entries[]{{{3, 6}, 12, 10, 2, {1, -14, 10, 12}}, {{6, 9}, .5, .7, .2, {0, -.7, .5, .9}, TextInlineUnit::Em}};
+    TextInlineObject entries[]{{{3, 6}, 12, 10, 2, {1, -14, 10, 12}},
+                               {{6, 9}, .5, .7, .2, {0, -.7, .5, .9}, TextInlineUnit::Em}};
     auto values = slice<TextInlineObject>::from_raw_parts(entries, usize(2));
     auto prepared = TextInlineObjects::create(text.as_str(), values).unwrap();
-    auto clone = prepared; EXPECT_EQ(clone.objects().as_raw_ptr(), prepared.objects().as_raw_ptr());
-    text = String::make("changed"_str); entries[0].advance = 30;
-    EXPECT_TRUE(prepared.matches("aé\uFFFC\uFFFC"_str)); EXPECT_EQ(prepared.objects()[usize()].advance, 12.0);
-    EXPECT_TRUE(prepared.overlaps({4, 6})); EXPECT_FALSE(prepared.overlaps({0, 3})); EXPECT_FALSE(prepared.overlaps({3, 3}));
+    auto clone = prepared;
+    EXPECT_EQ(clone.objects().as_raw_ptr(), prepared.objects().as_raw_ptr());
+    text = String::make("changed"_str);
+    entries[0].advance = 30;
+    EXPECT_TRUE(prepared.matches("aé\uFFFC\uFFFC"_str));
+    EXPECT_EQ(prepared.objects()[usize()].advance, 12.0);
+    EXPECT_TRUE(prepared.overlaps({4, 6}));
+    EXPECT_FALSE(prepared.overlaps({0, 3}));
+    EXPECT_FALSE(prepared.overlaps({3, 3}));
     auto em = prepared.objects()[usize(1)].scaled(20).unwrap();
-    EXPECT_EQ(em.advance, 10.0); EXPECT_EQ(em.ascent, 14.0); EXPECT_EQ(em.descent, 4.0); EXPECT_EQ(em.ink, (Rect{0, -14, 10, 18}));
-    entries[0].range = {2, 5}; EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
-    entries[0].range = {3, 6}; entries[1].range = {3, 6}; EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
-    entries[1].range = {6, 10}; EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
-    entries[1].range = {6, 9}; entries[0].ascent = -1; EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
-    entries[0].ascent = 1; entries[0].advance = __builtin_inf(); EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
-    entries[0].advance = 1; entries[0].ink.width = -1; EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
-    entries[0].ink.width = 1; entries[0].unit = TextInlineUnit(99); EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
+    EXPECT_EQ(em.advance, 10.0);
+    EXPECT_EQ(em.ascent, 14.0);
+    EXPECT_EQ(em.descent, 4.0);
+    EXPECT_EQ(em.ink, (Rect{0, -14, 10, 18}));
+    entries[0].range = {2, 5};
+    EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
+    entries[0].range = {3, 6};
+    entries[1].range = {3, 6};
+    EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
+    entries[1].range = {6, 10};
+    EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
+    entries[1].range = {6, 9};
+    entries[0].ascent = -1;
+    EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
+    entries[0].ascent = 1;
+    entries[0].advance = __builtin_inf();
+    EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
+    entries[0].advance = 1;
+    entries[0].ink.width = -1;
+    EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
+    entries[0].ink.width = 1;
+    entries[0].unit = TextInlineUnit(99);
+    EXPECT_TRUE(TextInlineObjects::create("aé\uFFFC\uFFFC"_str, values).is_err());
     EXPECT_TRUE(TextInlineObjects::create("anything"_str, {}).unwrap().matches("else"_str));
 }
 TEST(Vectext, InlineObjectLayoutAndQueries) {
-    auto service = fixed_service(); TextInlineObject object{{1, 4}, 30, 25, 10, {-2, -31, 32, 35}};
-    auto prepared = TextInlineObjects::create("A\uFFFCB"_str, slice<TextInlineObject>::from_raw_parts(&object, usize(1))).unwrap();
+    auto service = fixed_service();
+    TextInlineObject object{{1, 4}, 30, 25, 10, {-2, -31, 32, 35}};
+    auto prepared = TextInlineObjects::create(
+                        "A\uFFFCB"_str, slice<TextInlineObject>::from_raw_parts(&object, usize(1)))
+                        .unwrap();
     auto layout = service.layout({.text = "A\uFFFCB"_str, .inline_objects = prepared}).unwrap();
     EXPECT_EQ(layout.inline_objects().objects().as_raw_ptr(), prepared.objects().as_raw_ptr());
-    ASSERT_EQ(layout.inline_boxes().len(), usize(1)); EXPECT_EQ(layout.glyphs().len(), usize(2)); EXPECT_EQ(layout.runs().len(), usize(2));
+    ASSERT_EQ(layout.inline_boxes().len(), usize(1));
+    EXPECT_EQ(layout.glyphs().len(), usize(2));
+    EXPECT_EQ(layout.runs().len(), usize(2));
     EXPECT_EQ(layout.missing_glyphs(), 0u);
-    auto box = layout.inline_boxes()[usize()]; auto left = layout.caret(1).unwrap().bounds.x;
-    EXPECT_EQ(box.logical, (Rect{left, 0, 30, 35})); EXPECT_EQ(box.ink, (Rect{left - 2, -6, 32, 35}));
-    EXPECT_EQ(layout.baseline(), 25.0); EXPECT_EQ(layout.logical_bounds().height, 35.0); EXPECT_EQ(layout.ink_bounds().y, -6.0);
+    auto box = layout.inline_boxes()[usize()];
+    auto left = layout.caret(1).unwrap().bounds.x;
+    EXPECT_EQ(box.logical, (Rect{left, 0, 30, 35}));
+    EXPECT_EQ(box.ink, (Rect{left - 2, -6, 32, 35}));
+    EXPECT_EQ(layout.baseline(), 25.0);
+    EXPECT_EQ(layout.logical_bounds().height, 35.0);
+    EXPECT_EQ(layout.ink_bounds().y, -6.0);
     EXPECT_TRUE(near(layout.caret(4).unwrap().bounds.x - left, 30));
-    EXPECT_EQ(layout.hit({left + 1, 10}).unwrap().byte_index, 1u); EXPECT_EQ(layout.hit({left + 29, 10}).unwrap().byte_index, 4u);
+    EXPECT_EQ(layout.hit({left + 1, 10}).unwrap().byte_index, 1u);
+    EXPECT_EQ(layout.hit({left + 29, 10}).unwrap().byte_index, 4u);
     EXPECT_EQ(layout.caret(2).unwrap_err(), TextError::InvalidIndex);
     EXPECT_EQ(layout.range_boxes({1, 4}).unwrap()[usize()].bounds, box.logical);
     EXPECT_EQ(layout.range_boxes({0, 5}).unwrap().len(), usize(1));
-    auto only = object; only.range = {0, 3};
-    auto single = TextInlineObjects::create("\uFFFC"_str, slice<TextInlineObject>::from_raw_parts(&only, usize(1))).unwrap();
+    auto only = object;
+    only.range = {0, 3};
+    auto single = TextInlineObjects::create(
+                      "\uFFFC"_str, slice<TextInlineObject>::from_raw_parts(&only, usize(1)))
+                      .unwrap();
     auto image = service.layout({.text = "\uFFFC"_str, .inline_objects = single}).unwrap();
-    EXPECT_TRUE(image.glyphs().is_empty()); EXPECT_TRUE(image.runs().is_empty()); EXPECT_EQ(image.missing_glyphs(), 0u);
+    EXPECT_TRUE(image.glyphs().is_empty());
+    EXPECT_TRUE(image.runs().is_empty());
+    EXPECT_EQ(image.missing_glyphs(), 0u);
     EXPECT_EQ(image.caret(3).unwrap().bounds.x, 30.0);
     EXPECT_TRUE(service.layout({.text = "different"_str, .inline_objects = prepared}).is_err());
 }
 TEST(Vectext, InlineObjectWrapAlignmentAndHidden) {
-    auto service = fixed_service(); TextInlineObject object{{1, 4}, 30, 25, 10, {-2, -31, 32, 35}};
-    auto prepared = TextInlineObjects::create("A\uFFFCB"_str, slice<TextInlineObject>::from_raw_parts(&object, usize(1))).unwrap();
-    TextRequest request{.text = "A\uFFFCB"_str, .width = Some(31.0), .alignment = TextAlignment::Right, .inline_objects = prepared};
+    auto service = fixed_service();
+    TextInlineObject object{{1, 4}, 30, 25, 10, {-2, -31, 32, 35}};
+    auto prepared = TextInlineObjects::create(
+                        "A\uFFFCB"_str, slice<TextInlineObject>::from_raw_parts(&object, usize(1)))
+                        .unwrap();
+    TextRequest request{.text = "A\uFFFCB"_str,
+                        .width = Some(31.0),
+                        .alignment = TextAlignment::Right,
+                        .inline_objects = prepared};
     auto layout = service.layout(request).unwrap();
-    ASSERT_EQ(layout.lines().len(), usize(3)); ASSERT_EQ(layout.inline_boxes().len(), usize(1));
-    auto box = layout.inline_boxes()[usize()]; EXPECT_EQ(box.line, 1u); EXPECT_EQ(box.logical.x, 1.0);
+    ASSERT_EQ(layout.lines().len(), usize(3));
+    ASSERT_EQ(layout.inline_boxes().len(), usize(1));
+    auto box = layout.inline_boxes()[usize()];
+    EXPECT_EQ(box.line, 1u);
+    EXPECT_EQ(box.logical.x, 1.0);
     EXPECT_EQ(box.logical.y, layout.lines()[usize(1)].logical.y);
     EXPECT_EQ(layout.caret(1).unwrap().bounds.x, 1.0);
-    request.max_lines = 1; request.overflow = TextOverflow::ThreeDots;
-    auto hidden = service.layout(request).unwrap(); EXPECT_TRUE(hidden.inline_boxes().is_empty());
-    EXPECT_TRUE(hidden.range_boxes({1, 4}).unwrap().is_empty()); EXPECT_TRUE(hidden.hidden_range()->start <= 1);
-    request.width = None(); request.max_lines = 0; request.alignment = TextAlignment::Center; request.text = "A\n\uFFFC"_str;
-    object.range = {2, 5}; request.inline_objects = TextInlineObjects::create(request.text, slice<TextInlineObject>::from_raw_parts(&object, usize(1))).unwrap();
-    auto centered = service.layout(request).unwrap(); EXPECT_EQ(centered.inline_boxes()[usize()].logical.x, 0.0);
+    request.max_lines = 1;
+    request.overflow = TextOverflow::ThreeDots;
+    auto hidden = service.layout(request).unwrap();
+    EXPECT_TRUE(hidden.inline_boxes().is_empty());
+    EXPECT_TRUE(hidden.range_boxes({1, 4}).unwrap().is_empty());
+    EXPECT_TRUE(hidden.hidden_range()->start <= 1);
+    request.width = None();
+    request.max_lines = 0;
+    request.alignment = TextAlignment::Center;
+    request.text = "A\n\uFFFC"_str;
+    object.range = {2, 5};
+    request.inline_objects =
+        TextInlineObjects::create(request.text,
+                                  slice<TextInlineObject>::from_raw_parts(&object, usize(1)))
+            .unwrap();
+    auto centered = service.layout(request).unwrap();
+    EXPECT_EQ(centered.inline_boxes()[usize()].logical.x, 0.0);
     EXPECT_TRUE(centered.lines()[usize()].logical.x > 0);
 }
 TEST(Vectext, InlineObjectEmAndNormalizedBytes) {
-    auto service = fixed_service(); TextInlineObject object{{3, 6}, .5, .8, .2, {0, -1, .5, 1.2}, TextInlineUnit::Em};
-    auto prepared = TextInlineObjects::create("中\uFFFC"_str, slice<TextInlineObject>::from_raw_parts(&object, usize(1))).unwrap();
+    auto service = fixed_service();
+    TextInlineObject object{{3, 6}, .5, .8, .2, {0, -1, .5, 1.2}, TextInlineUnit::Em};
+    auto prepared = TextInlineObjects::create(
+                        "中\uFFFC"_str, slice<TextInlineObject>::from_raw_parts(&object, usize(1)))
+                        .unwrap();
     TextRequest request{.text = "中\uFFFC"_str, .size = 20, .inline_objects = prepared};
-    auto first = service.layout(request).unwrap(); request.size = 40; auto second = service.layout(request).unwrap();
-    EXPECT_EQ(first.inline_boxes()[usize()].logical.width, 10.0); EXPECT_EQ(second.inline_boxes()[usize()].logical.width, 20.0);
-    EXPECT_EQ(second.inline_boxes()[usize()].ink.height, first.inline_boxes()[usize()].ink.height * 2);
+    auto first = service.layout(request).unwrap();
+    request.size = 40;
+    auto second = service.layout(request).unwrap();
+    EXPECT_EQ(first.inline_boxes()[usize()].logical.width, 10.0);
+    EXPECT_EQ(second.inline_boxes()[usize()].logical.width, 20.0);
+    EXPECT_EQ(second.inline_boxes()[usize()].ink.height,
+              first.inline_boxes()[usize()].ink.height * 2);
     EXPECT_EQ(second.inline_objects().objects().as_raw_ptr(), prepared.objects().as_raw_ptr());
-    object.range = {3, 6}; auto normalized = TextInlineObjects::create("\uFFFD\uFFFC"_str, slice<TextInlineObject>::from_raw_parts(&object, usize(1))).unwrap();
-    Vec<u8> bytes; bytes.push(u8(0xff)); bytes.push(u8(0xef)); bytes.push(u8(0xbf)); bytes.push(u8(0xbc));
-    auto layout = service.layout({.bytes = Some(bytes.as_slice()), .invalid_text = InvalidText::Replace, .inline_objects = normalized}).unwrap();
-    EXPECT_EQ(layout.text(), "\uFFFD\uFFFC"_str); EXPECT_EQ(layout.inline_boxes()[usize()].object, 0u);
-    object.advance = 1048576; request.inline_objects = TextInlineObjects::create(request.text, slice<TextInlineObject>::from_raw_parts(&object, usize(1))).unwrap();
+    object.range = {3, 6};
+    auto normalized =
+        TextInlineObjects::create("\uFFFD\uFFFC"_str,
+                                  slice<TextInlineObject>::from_raw_parts(&object, usize(1)))
+            .unwrap();
+    Vec<u8> bytes;
+    bytes.push(u8(0xff));
+    bytes.push(u8(0xef));
+    bytes.push(u8(0xbf));
+    bytes.push(u8(0xbc));
+    auto layout = service
+                      .layout({.bytes = Some(bytes.as_slice()),
+                               .invalid_text = InvalidText::Replace,
+                               .inline_objects = normalized})
+                      .unwrap();
+    EXPECT_EQ(layout.text(), "\uFFFD\uFFFC"_str);
+    EXPECT_EQ(layout.inline_boxes()[usize()].object, 0u);
+    object.advance = 1048576;
+    request.inline_objects =
+        TextInlineObjects::create(request.text,
+                                  slice<TextInlineObject>::from_raw_parts(&object, usize(1)))
+            .unwrap();
     EXPECT_EQ(service.layout(request).unwrap_err(), TextError::Limit);
 }
 TEST(Vectext, Fallback) { fallback(); }

@@ -9,7 +9,7 @@ namespace vectext::detail {
 inline auto valid_tab_stop_distance(Option<Scalar> value) -> bool {
     return !value || (finite(*value) && *value >= 1.0 / 64 && *value <= 1048576);
 }
-}
+} // namespace vectext::detail
 
 export namespace vectext {
 
@@ -25,27 +25,34 @@ struct TextSpacing {
     TextSpacingArithmetic arithmetic{TextSpacingArithmetic::Double};
     auto valid() const -> bool {
         return unit >= TextSpacingUnit::Logical && unit <= TextSpacingUnit::PercentEm &&
-            finite(scale) && scale >= 0 &&
-            (arithmetic == TextSpacingArithmetic::Double || arithmetic == TextSpacingArithmetic::Float32);
+               finite(scale) && scale >= 0 &&
+               (arithmetic == TextSpacingArithmetic::Double ||
+                arithmetic == TextSpacingArithmetic::Float32);
     }
     auto resolve(Scalar size, Scalar value) const -> Result<Scalar, TextError> {
-        if (!valid() || !finite(size) || size < 0 || !finite(value)) return Err(TextError::InvalidValue);
+        if (!valid() || !finite(size) || size < 0 || !finite(value))
+            return Err(TextError::InvalidValue);
         Scalar result;
         if (arithmetic == TextSpacingArithmetic::Float32) {
-            if (size > __FLT_MAX__ || scale > __FLT_MAX__ || __builtin_fabs(value) > __FLT_MAX__) return Err(TextError::Limit);
+            if (size > __FLT_MAX__ || scale > __FLT_MAX__ || __builtin_fabs(value) > __FLT_MAX__)
+                return Err(TextError::Limit);
             float basis = unit == TextSpacingUnit::Logical ? 1.0f : float(size);
-            if (unit == TextSpacingUnit::PercentEm) basis = basis * .01f;
+            if (unit == TextSpacingUnit::PercentEm)
+                basis = basis * .01f;
             basis = basis * float(scale);
             float resolved = float(value) * basis;
             result = resolved;
-        } else if (unit == TextSpacingUnit::Logical && scale == 1) result = value;
+        } else if (unit == TextSpacingUnit::Logical && scale == 1)
+            result = value;
         else {
             auto basis = unit == TextSpacingUnit::Logical ? Scalar(1) : size;
-            if (unit == TextSpacingUnit::PercentEm) basis *= .01;
+            if (unit == TextSpacingUnit::PercentEm)
+                basis *= .01;
             basis *= scale;
             result = value * basis;
         }
-        if (!finite(result)) return Err(TextError::Limit);
+        if (!finite(result))
+            return Err(TextError::Limit);
         return Ok(result);
     }
     auto operator==(const TextSpacing &) const -> bool = default;
@@ -58,8 +65,7 @@ struct FontSource {
 constexpr auto font_axis_tag(char a, char b, char c, char d) -> Index {
     return (Index(static_cast<unsigned char>(a)) << 24) |
            (Index(static_cast<unsigned char>(b)) << 16) |
-           (Index(static_cast<unsigned char>(c)) << 8) |
-           Index(static_cast<unsigned char>(d));
+           (Index(static_cast<unsigned char>(c)) << 8) | Index(static_cast<unsigned char>(d));
 }
 struct FontAxis {
     Index tag{};
@@ -75,7 +81,8 @@ enum class TextOverflow {
     Clip,
     ThreeDots,
     Ellipsis,
-    // Keep lines past the cap hidden, but mark truncation only if the remaining text exceeds the width.
+    // Keep lines past the cap hidden, but mark truncation only if the remaining text exceeds the
+    // width.
     EllipsisIfSuffixExceedsWidth,
 };
 enum class TextTabs { Stops, Ignore };
@@ -96,38 +103,56 @@ class TextFontSpans {
     struct Data {
         String text;
         Vec<TextFontSpan> spans;
-        Data(ref<str> text, Vec<TextFontSpan> spans) : text(String::make(text)), spans(rstd::move(spans)) {}
+        Data(ref<str> text, Vec<TextFontSpan> spans)
+            : text(String::make(text)), spans(rstd::move(spans)) {}
     };
     Option<rstd::sync::Arc<Data>> data_;
     TextFontSpans(ref<str> text, Vec<TextFontSpan> spans)
-        : data_(Some(rstd::sync::Arc<Data>::make(text,rstd::move(spans)))) {}
+        : data_(Some(rstd::sync::Arc<Data>::make(text, rstd::move(spans)))) {}
+
   public:
     TextFontSpans() = default;
-    TextFontSpans(const TextFontSpans &other) : data_(other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>()) {}
+    TextFontSpans(const TextFontSpans &other)
+        : data_(other.data_.is_some() ? Some(other.data_->clone())
+                                      : None<rstd::sync::Arc<Data>>()) {}
     auto operator=(const TextFontSpans &other) -> TextFontSpans & {
-        if (this != &other) data_ = other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>();
+        if (this != &other)
+            data_ =
+                other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>();
         return *this;
     }
     TextFontSpans(TextFontSpans &&) = default;
     auto operator=(TextFontSpans &&) -> TextFontSpans & = default;
-    static auto create(ref<str> text, slice<TextFontSpan> spans) -> Result<TextFontSpans,TextError>;
-    auto spans() const -> slice<TextFontSpan> { return data_.is_some() ? (*data_)->spans.as_slice() : slice<TextFontSpan>{}; }
-    auto matches(ref<str> text) const -> bool { return data_.is_none() || (*data_)->text.as_str() == text; }
+    static auto create(ref<str> text, slice<TextFontSpan> spans)
+        -> Result<TextFontSpans, TextError>;
+    auto spans() const -> slice<TextFontSpan> {
+        return data_.is_some() ? (*data_)->spans.as_slice() : slice<TextFontSpan>{};
+    }
+    auto matches(ref<str> text) const -> bool {
+        return data_.is_none() || (*data_)->text.as_str() == text;
+    }
     auto style(Index byte, TextFontStyle inherited = {}) const -> TextFontStyle {
-        auto values = spans(); usize first{},last=values.len();
+        auto values = spans();
+        usize first{}, last = values.len();
         while (first < last) {
-            auto middle=first+(last-first)/usize(2); const auto &span=values[middle];
-            if (byte < span.range.start) last=middle;
-            else if (byte >= span.range.end) first=middle+usize(1);
-            else return {span.bold.is_some() ? *span.bold : inherited.bold,
-                         span.italic.is_some() ? *span.italic : inherited.italic,
-                         span.size.is_some() ? span.size : inherited.size};
+            auto middle = first + (last - first) / usize(2);
+            const auto &span = values[middle];
+            if (byte < span.range.start)
+                last = middle;
+            else if (byte >= span.range.end)
+                first = middle + usize(1);
+            else
+                return {span.bold.is_some() ? *span.bold : inherited.bold,
+                        span.italic.is_some() ? *span.italic : inherited.italic,
+                        span.size.is_some() ? span.size : inherited.size};
         }
         return inherited;
     }
     auto operator==(const TextFontSpans &other) const -> bool {
-        if (data_.is_none() || other.data_.is_none()) return data_.is_none() && other.data_.is_none();
-        return rstd::sync::Arc<Data>::ptr_eq(*data_,*other.data_) || ((*data_)->text == (*other.data_)->text && spans() == other.spans());
+        if (data_.is_none() || other.data_.is_none())
+            return data_.is_none() && other.data_.is_none();
+        return rstd::sync::Arc<Data>::ptr_eq(*data_, *other.data_) ||
+               ((*data_)->text == (*other.data_)->text && spans() == other.spans());
     }
 };
 enum class TextInlineUnit { Logical, Em };
@@ -138,17 +163,24 @@ struct TextInlineObject {
     TextInlineUnit unit{TextInlineUnit::Logical};
     auto valid() const -> bool {
         return finite(advance) && advance >= 0 && finite(ascent) && ascent >= 0 &&
-            finite(descent) && descent >= 0 && ink.valid() &&
-            (unit == TextInlineUnit::Logical || unit == TextInlineUnit::Em);
+               finite(descent) && descent >= 0 && ink.valid() &&
+               (unit == TextInlineUnit::Logical || unit == TextInlineUnit::Em);
     }
     auto scaled(Scalar em) const -> Result<TextInlineObject, TextError> {
-        if (!valid() || !finite(em) || em < 0) return Err(TextError::InvalidValue);
+        if (!valid() || !finite(em) || em < 0)
+            return Err(TextError::InvalidValue);
         auto factor = unit == TextInlineUnit::Em ? em : 1;
-        TextInlineObject result{range, advance * factor, ascent * factor, descent * factor,
+        TextInlineObject result{
+            range,
+            advance * factor,
+            ascent * factor,
+            descent * factor,
             {ink.x * factor, ink.y * factor, ink.width * factor, ink.height * factor}};
-        if (!result.valid() || result.advance > 1048576 || result.ascent + result.descent > 1048576 ||
-            __builtin_fabs(result.ink.x) > 1048576 || __builtin_fabs(result.ink.y) > 1048576 ||
-            result.ink.width > 1048576 || result.ink.height > 1048576) return Err(TextError::Limit);
+        if (!result.valid() || result.advance > 1048576 ||
+            result.ascent + result.descent > 1048576 || __builtin_fabs(result.ink.x) > 1048576 ||
+            __builtin_fabs(result.ink.y) > 1048576 || result.ink.width > 1048576 ||
+            result.ink.height > 1048576)
+            return Err(TextError::Limit);
         return Ok(result);
     }
     auto operator==(const TextInlineObject &) const -> bool = default;
@@ -157,64 +189,103 @@ class TextInlineObjects {
     struct Data {
         String text;
         Vec<TextInlineObject> objects;
-        Data(ref<str> text, Vec<TextInlineObject> objects) : text(String::make(text)), objects(rstd::move(objects)) {}
+        Data(ref<str> text, Vec<TextInlineObject> objects)
+            : text(String::make(text)), objects(rstd::move(objects)) {}
     };
     Option<rstd::sync::Arc<Data>> data_;
     TextInlineObjects(ref<str> text, Vec<TextInlineObject> objects)
         : data_(Some(rstd::sync::Arc<Data>::make(text, rstd::move(objects)))) {}
+
   public:
     TextInlineObjects() = default;
-    TextInlineObjects(const TextInlineObjects &other) : data_(other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>()) {}
+    TextInlineObjects(const TextInlineObjects &other)
+        : data_(other.data_.is_some() ? Some(other.data_->clone())
+                                      : None<rstd::sync::Arc<Data>>()) {}
     auto operator=(const TextInlineObjects &other) -> TextInlineObjects & {
-        if (this != &other) data_ = other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>();
+        if (this != &other)
+            data_ =
+                other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>();
         return *this;
     }
     TextInlineObjects(TextInlineObjects &&) = default;
     auto operator=(TextInlineObjects &&) -> TextInlineObjects & = default;
-    static auto create(ref<str> text, slice<TextInlineObject> objects) -> Result<TextInlineObjects, TextError>;
-    auto objects() const -> slice<TextInlineObject> { return data_.is_some() ? (*data_)->objects.as_slice() : slice<TextInlineObject>{}; }
-    auto matches(ref<str> text) const -> bool { return data_.is_none() || (*data_)->text.as_str() == text; }
+    static auto create(ref<str> text, slice<TextInlineObject> objects)
+        -> Result<TextInlineObjects, TextError>;
+    auto objects() const -> slice<TextInlineObject> {
+        return data_.is_some() ? (*data_)->objects.as_slice() : slice<TextInlineObject>{};
+    }
+    auto matches(ref<str> text) const -> bool {
+        return data_.is_none() || (*data_)->text.as_str() == text;
+    }
     auto overlaps(TextRange range) const -> bool {
-        auto values = objects(); usize first{}, last = values.len();
+        auto values = objects();
+        usize first{}, last = values.len();
         while (first < last) {
             auto middle = first + (last - first) / usize(2);
-            if (values[middle].range.end <= range.start) first = middle + usize(1); else last = middle;
+            if (values[middle].range.end <= range.start)
+                first = middle + usize(1);
+            else
+                last = middle;
         }
-        return range.start < range.end && first < values.len() && values[first].range.start < range.end;
+        return range.start < range.end && first < values.len() &&
+               values[first].range.start < range.end;
     }
     auto operator==(const TextInlineObjects &other) const -> bool {
-        if (data_.is_none() || other.data_.is_none()) return data_.is_none() && other.data_.is_none();
+        if (data_.is_none() || other.data_.is_none())
+            return data_.is_none() && other.data_.is_none();
         return rstd::sync::Arc<Data>::ptr_eq(*data_, *other.data_) ||
-            ((*data_)->text == (*other.data_)->text && objects() == other.objects());
+               ((*data_)->text == (*other.data_)->text && objects() == other.objects());
     }
 };
 struct TextAutoSize {
-    Scalar minimum{},maximum{},increment{.05};
-    auto valid() const -> bool {return finite(minimum) && finite(maximum) && finite(increment) && minimum>=0 && (minimum==0 || minimum>=1.0/64) && maximum>=minimum && (maximum==0 || maximum>=1.0/64) && maximum<=16384 && increment>0 && (minimum!=0 || maximum==0 || increment>=1.0/64) && (maximum-minimum)/increment<=65536;}
-    auto operator==(const TextAutoSize &) const -> bool=default;
+    Scalar minimum{}, maximum{}, increment{.05};
+    auto valid() const -> bool {
+        return finite(minimum) && finite(maximum) && finite(increment) && minimum >= 0 &&
+               (minimum == 0 || minimum >= 1.0 / 64) && maximum >= minimum &&
+               (maximum == 0 || maximum >= 1.0 / 64) && maximum <= 16384 && increment > 0 &&
+               (minimum != 0 || maximum == 0 || increment >= 1.0 / 64) &&
+               (maximum - minimum) / increment <= 65536;
+    }
+    auto operator==(const TextAutoSize &) const -> bool = default;
 };
 // Preferred UTF-8 break positions for the word-based wrap modes.
 class TextLineBreaks {
     struct Data {
         String text;
         Vec<Index> positions;
-        Data(ref<str> text,slice<Index> positions):text(String::make(text)),positions(Vec<Index>::from(positions)){}
+        Data(ref<str> text, slice<Index> positions)
+            : text(String::make(text)), positions(Vec<Index>::from(positions)) {}
     };
     Option<rstd::sync::Arc<Data>> data_;
-    TextLineBreaks(ref<str> text,slice<Index> positions):data_(Some(rstd::sync::Arc<Data>::make(text,positions))){}
+    TextLineBreaks(ref<str> text, slice<Index> positions)
+        : data_(Some(rstd::sync::Arc<Data>::make(text, positions))) {}
+
   public:
-    TextLineBreaks()=default;
-    TextLineBreaks(const TextLineBreaks &other):data_(other.data_.is_some()?Some(other.data_->clone()):None<rstd::sync::Arc<Data>>()){}
-    auto operator=(const TextLineBreaks &other) -> TextLineBreaks & {if(this!=&other)data_=other.data_.is_some()?Some(other.data_->clone()):None<rstd::sync::Arc<Data>>();return *this;}
-    TextLineBreaks(TextLineBreaks &&)=default;
-    auto operator=(TextLineBreaks &&) -> TextLineBreaks & =default;
-    static auto create(ref<str> text,slice<Index> positions) -> Result<TextLineBreaks,TextError>;
-    auto present() const -> bool {return data_.is_some();}
-    auto positions() const -> slice<Index> {return present()?(*data_)->positions.as_slice():slice<Index>{};}
-    auto matches(ref<str> text) const -> bool {return !present() || (*data_)->text.as_str()==text;}
+    TextLineBreaks() = default;
+    TextLineBreaks(const TextLineBreaks &other)
+        : data_(other.data_.is_some() ? Some(other.data_->clone())
+                                      : None<rstd::sync::Arc<Data>>()) {}
+    auto operator=(const TextLineBreaks &other) -> TextLineBreaks & {
+        if (this != &other)
+            data_ =
+                other.data_.is_some() ? Some(other.data_->clone()) : None<rstd::sync::Arc<Data>>();
+        return *this;
+    }
+    TextLineBreaks(TextLineBreaks &&) = default;
+    auto operator=(TextLineBreaks &&) -> TextLineBreaks & = default;
+    static auto create(ref<str> text, slice<Index> positions) -> Result<TextLineBreaks, TextError>;
+    auto present() const -> bool { return data_.is_some(); }
+    auto positions() const -> slice<Index> {
+        return present() ? (*data_)->positions.as_slice() : slice<Index>{};
+    }
+    auto matches(ref<str> text) const -> bool {
+        return !present() || (*data_)->text.as_str() == text;
+    }
     auto operator==(const TextLineBreaks &other) const -> bool {
-        if(!present() || !other.present())return present()==other.present();
-        return rstd::sync::Arc<Data>::ptr_eq(*data_,*other.data_) || ((*data_)->text==(*other.data_)->text && positions()==other.positions());
+        if (!present() || !other.present())
+            return present() == other.present();
+        return rstd::sync::Arc<Data>::ptr_eq(*data_, *other.data_) ||
+               ((*data_)->text == (*other.data_)->text && positions() == other.positions());
     }
 };
 enum class TextLineMetrics { AllFonts, PrimaryFont };
@@ -257,7 +328,8 @@ struct TextRequest {
     Option<Scalar> line_height;
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
     GlyphHinting hinting{GlyphHinting::Default};
-    // Fixed logical-pixel interval for TextTabs::Stops. Unset uses the primary font's space advance.
+    // Fixed logical-pixel interval for TextTabs::Stops. Unset uses the primary font's space
+    // advance.
     Option<Scalar> tab_stop_distance;
 };
 struct TextFormat {
@@ -284,7 +356,8 @@ struct TextFormat {
     Option<Scalar> tab_stop_distance;
     auto valid() const -> bool {
         return finite(size) && size >= 0 && finite(line_spacing) && line_spacing >= 0 &&
-               finite(character_spacing) && spacing.valid() && detail::valid_tab_stop_distance(tab_stop_distance) &&
+               finite(character_spacing) && spacing.valid() &&
+               detail::valid_tab_stop_distance(tab_stop_distance) &&
                (whitespace >= TextWhitespace::Preserve && whitespace <= TextWhitespace::TrimWrap) &&
                (line_metrics >= TextLineMetrics::AllFonts &&
                 line_metrics <= TextLineMetrics::PrimaryFont) &&
@@ -295,7 +368,8 @@ struct TextFormat {
                (line_height_alignment >= TextLineHeightAlignment::Top &&
                 line_height_alignment <= TextLineHeightAlignment::Bottom) &&
                valid_hinting(hinting) &&
-               (overflow >= TextOverflow::Clip && overflow <= TextOverflow::EllipsisIfSuffixExceedsWidth) &&
+               (overflow >= TextOverflow::Clip &&
+                overflow <= TextOverflow::EllipsisIfSuffixExceedsWidth) &&
                (auto_size.is_none() || auto_size->valid()) &&
                (alignment >= TextAlignment::Natural && alignment <= TextAlignment::Center) &&
                (direction == TextDirection::Auto || direction == TextDirection::LeftToRight ||
@@ -351,12 +425,15 @@ struct FontRasterizer {
     // Concurrent rasterization is opt-in for custom implementations.
     virtual auto concurrent_rasterization() const -> bool { return false; }
     virtual auto supports_raster_options() const -> bool { return false; }
-    virtual auto native_raster_options(GlyphHinting preference, Scalar) const -> GlyphRasterOptions {
+    virtual auto native_raster_options(GlyphHinting preference, Scalar) const
+        -> GlyphRasterOptions {
         return {preference == GlyphHinting::Default ? GlyphHinting::Light : preference};
     }
     virtual auto rasterize(Index glyph, Scalar scale) const -> Result<GlyphBitmap, TextError> = 0;
-    virtual auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options) const -> Result<GlyphBitmap, TextError> {
-        if (options != GlyphRasterOptions{}) return Err(TextError::Unsupported);
+    virtual auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options) const
+        -> Result<GlyphBitmap, TextError> {
+        if (options != GlyphRasterOptions{})
+            return Err(TextError::Unsupported);
         return rasterize(glyph, scale);
     }
     // Metadata only. Unsupported means the backend cannot produce color for this glyph or face.
@@ -364,10 +441,17 @@ struct FontRasterizer {
     virtual auto color_uses_foreground(Index) const -> bool { return false; }
     // No color image leaves the caller free to request coverage instead.
     virtual auto rasterize_color(Index, Scalar, GlyphRasterOptions) const
-        -> Result<Option<ColorGlyphBitmap>, TextError> { return Ok(None()); }
-    virtual auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options, GlyphForeground) const
-        -> Result<Option<ColorGlyphBitmap>, TextError> { return rasterize_color(glyph, scale, options); }
-    virtual auto outline(Index) const -> Result<GlyphOutline, TextError> { return Err(TextError::Unsupported); }
+        -> Result<Option<ColorGlyphBitmap>, TextError> {
+        return Ok(None());
+    }
+    virtual auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options,
+                                 GlyphForeground) const
+        -> Result<Option<ColorGlyphBitmap>, TextError> {
+        return rasterize_color(glyph, scale, options);
+    }
+    virtual auto outline(Index) const -> Result<GlyphOutline, TextError> {
+        return Err(TextError::Unsupported);
+    }
 };
 class SystemTextService;
 class FontInstance {
@@ -382,7 +466,8 @@ class FontInstance {
 
     friend class SystemTextService;
     FontInstance(Serial id, String name, Box<FontRasterizer> rasterizer, TextAllocator allocator)
-        : data_(rstd::sync::Arc<Data>::make_in(rstd::move(allocator), id, rstd::move(name), rstd::move(rasterizer))) {}
+        : data_(rstd::sync::Arc<Data>::make_in(rstd::move(allocator), id, rstd::move(name),
+                                               rstd::move(rasterizer))) {}
 
   public:
     FontInstance(String name, Box<FontRasterizer> rasterizer)
@@ -396,19 +481,32 @@ class FontInstance {
     }
     FontInstance(FontInstance &&) = default;
     auto operator=(FontInstance &&) -> FontInstance & = default;
-    auto concurrent_rasterization() const -> bool { return data_->rasterizer->concurrent_rasterization(); }
-    auto supports_raster_options() const -> bool { return data_->rasterizer->supports_raster_options(); }
-    auto native_raster_options(GlyphHinting preference, Scalar device_scale) const -> GlyphRasterOptions {
+    auto concurrent_rasterization() const -> bool {
+        return data_->rasterizer->concurrent_rasterization();
+    }
+    auto supports_raster_options() const -> bool {
+        return data_->rasterizer->supports_raster_options();
+    }
+    auto native_raster_options(GlyphHinting preference, Scalar device_scale) const
+        -> GlyphRasterOptions {
         return data_->rasterizer->native_raster_options(preference, device_scale);
     }
     auto id() const -> Serial { return data_->id; }
     auto name() const -> ref<str> { return data_->name.as_str(); }
-    auto glyph_color(Index glyph) const -> GlyphColor { return data_->rasterizer->glyph_color(glyph); }
-    auto color_uses_foreground(Index glyph) const -> bool { return data_->rasterizer->color_uses_foreground(glyph); }
+    auto glyph_color(Index glyph) const -> GlyphColor {
+        return data_->rasterizer->glyph_color(glyph);
+    }
+    auto color_uses_foreground(Index glyph) const -> bool {
+        return data_->rasterizer->color_uses_foreground(glyph);
+    }
     // Coordinates are relative to the glyph baseline at the layout size, with Y pointing down.
-    auto outline(Index glyph) const -> Result<GlyphOutline, TextError> { return data_->rasterizer->outline(glyph); }
-    auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options = {}) const -> Result<GlyphBitmap, TextError>;
-    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options = {}, GlyphForeground foreground = {}) const
+    auto outline(Index glyph) const -> Result<GlyphOutline, TextError> {
+        return data_->rasterizer->outline(glyph);
+    }
+    auto rasterize(Index glyph, Scalar scale, GlyphRasterOptions options = {}) const
+        -> Result<GlyphBitmap, TextError>;
+    auto rasterize_color(Index glyph, Scalar scale, GlyphRasterOptions options = {},
+                         GlyphForeground foreground = {}) const
         -> Result<Option<ColorGlyphBitmap>, TextError>;
 };
 struct TextGlyph {
@@ -500,10 +598,14 @@ class TextLayout {
     }
     TextLayout(TextLayout &&) = default;
     auto operator=(TextLayout &&) -> TextLayout & = default;
-    static auto create(TextLayoutData data, TextAllocator allocator = {}) -> Result<TextLayout, TextError>;
+    static auto create(TextLayoutData data, TextAllocator allocator = {})
+        -> Result<TextLayout, TextError>;
+
   private:
     friend class SystemTextService;
-    static auto from_boundaries(TextLayoutData data, TextAllocator allocator) -> Result<TextLayout, TextError>;
+    static auto from_boundaries(TextLayoutData data, TextAllocator allocator)
+        -> Result<TextLayout, TextError>;
+
   public:
     auto id() const -> Serial { return data_->id; }
     auto text() const -> ref<str> { return data_->value.boundaries.text(); }
@@ -518,7 +620,7 @@ class TextLayout {
     auto runs() const -> slice<TextRun> { return data_->value.runs.as_slice(); }
     auto hidden_range() const -> Option<TextRange> { return data_->value.hidden; }
     auto revision() const -> Serial { return data_->value.revision; }
-    auto font_size() const -> Option<Scalar> {return data_->value.font_size;}
+    auto font_size() const -> Option<Scalar> { return data_->value.font_size; }
     auto line_height() const -> Option<Scalar> { return data_->value.line_height; }
     auto line_height_alignment() const -> TextLineHeightAlignment {
         return data_->value.line_height_alignment;
@@ -536,15 +638,18 @@ class TextLayout {
         const auto &value = data_->value;
         return value.resolved_spacing ? *value.resolved_spacing : value.character_spacing;
     }
-    auto line_breaks() const -> const TextLineBreaks & {return data_->value.line_breaks;}
-    auto emergency_wrap() const -> bool {return data_->value.emergency_wrap;}
-    auto inline_boxes() const -> slice<TextInlineBox> { return data_->value.inline_boxes.as_slice(); }
+    auto line_breaks() const -> const TextLineBreaks & { return data_->value.line_breaks; }
+    auto emergency_wrap() const -> bool { return data_->value.emergency_wrap; }
+    auto inline_boxes() const -> slice<TextInlineBox> {
+        return data_->value.inline_boxes.as_slice();
+    }
     // Logical advances cover whole intersecting clusters, excluding synthetic glyphs.
     auto range_boxes(TextRange range) const -> Result<Vec<TextRangeBox>, TextError>;
     auto hit(Point point) const -> Result<TextHit, TextError>;
     auto caret(Index byte_index, TextAffinity affinity = TextAffinity::Downstream) const
         -> Result<TextCaret, TextError>;
-    auto caret_grapheme(Index byte_index, TextAffinity affinity = TextAffinity::Downstream) const -> Result<TextCaret, TextError>;
+    auto caret_grapheme(Index byte_index, TextAffinity affinity = TextAffinity::Downstream) const
+        -> Result<TextCaret, TextError>;
     auto hit_grapheme(Point point) const -> Result<TextHit, TextError>;
 };
 struct TextService {

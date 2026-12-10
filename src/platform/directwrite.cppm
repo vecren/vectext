@@ -20,9 +20,7 @@ struct MemoryLoader {
     dw::Owned<dw::IDWriteInMemoryFontFileLoader> loader;
     MemoryLoader(Arc<Context> context, dw::Owned<dw::IDWriteInMemoryFontFileLoader> loader)
         : context(rstd::move(context)), loader(rstd::move(loader)) {}
-    ~MemoryLoader() {
-        context->factory->UnregisterFontFileLoader(loader.get());
-    }
+    ~MemoryLoader() { context->factory->UnregisterFontFileLoader(loader.get()); }
 };
 struct FontBytes final : dw::RefCounted<dw::IUnknown, FontBytes> {
     TextBuffer<u8> bytes;
@@ -38,7 +36,9 @@ struct SourceData {
     String name, family;
     bool bold{}, italic{};
 };
-auto source_bold(const SourceData &source) -> bool { return source.bold || (source.pattern->GetSimulations() & dw::DWRITE_FONT_SIMULATIONS_BOLD); }
+auto source_bold(const SourceData &source) -> bool {
+    return source.bold || (source.pattern->GetSimulations() & dw::DWRITE_FONT_SIMULATIONS_BOLD);
+}
 auto source_bytes(const SourceData &source) -> Serial {
     return source.memory ? source.memory->bytes.len().to_primitive() : 0;
 }
@@ -290,7 +290,8 @@ struct OutlineGeometry final : dw::RefCounted<dw::IDWriteGeometrySink, OutlineGe
         path.move({start.x, start.y});
     }
     void __stdcall AddLines(const dw::D2D1_POINT_2F *points, dw::UINT32 count) override {
-        for (dw::UINT32 i{}; i < count; ++i) path.line({points[i].x, points[i].y});
+        for (dw::UINT32 i{}; i < count; ++i)
+            path.line({points[i].x, points[i].y});
     }
     void __stdcall AddBeziers(const dw::D2D1_BEZIER_SEGMENT *curves, dw::UINT32 count) override {
         for (dw::UINT32 i{}; i < count; ++i) {
@@ -324,15 +325,16 @@ struct Face {
         dw::BOOL exists{};
         if (font->TryGetFontTable(__builtin_bswap32(tag), &data, &size, &context, &exists) < 0)
             return Err(TextError::Font);
-        if (!exists) return Ok(Vec<unsigned char>{});
+        if (!exists)
+            return Ok(Vec<unsigned char>{});
         if (size > limits.font_bytes) {
             font->ReleaseFontTable(context);
             return Err(TextError::Limit);
         }
         Vec<unsigned char> bytes;
         if (size)
-            bytes = Vec<unsigned char>::from(
-                slice<unsigned char>::from_raw_parts(static_cast<const unsigned char *>(data), usize(size)));
+            bytes = Vec<unsigned char>::from(slice<unsigned char>::from_raw_parts(
+                static_cast<const unsigned char *>(data), usize(size)));
         font->ReleaseFontTable(context);
         return Ok(rstd::move(bytes));
     }
@@ -342,7 +344,8 @@ struct Face {
         if (dw::query(font.get(), variable) < 0 || !variable->HasVariations())
             return Ok(rstd::move(result));
         const auto count = variable->GetFontAxisValueCount();
-        if (count > 4096) return Err(TextError::Limit);
+        if (count > 4096)
+            return Err(TextError::Limit);
         Vec<dw::DWRITE_FONT_AXIS_VALUE> values;
         values.resize(usize(count), {});
         if (variable->GetFontAxisValues(values.as_mut_slice().as_raw_ptr(), count) < 0)
@@ -370,20 +373,24 @@ struct Face {
                  factor}});
     }
     auto outline(Index index, const TextAllocator &allocator) -> Result<GlyphOutline, TextError> {
-        if (index >= font->GetGlyphCount()) return Err(TextError::InvalidIndex);
+        if (index >= font->GetGlyphCount())
+            return Err(TextError::InvalidIndex);
         auto glyph = static_cast<unsigned short>(index);
         dw::Owned<OutlineGeometry> sink(new OutlineGeometry(allocator));
-        if (font->GetGlyphRunOutline(static_cast<float>(size), &glyph, nullptr, nullptr,
-                                     1, false, false, sink.get()) < 0)
+        if (font->GetGlyphRunOutline(static_cast<float>(size), &glyph, nullptr, nullptr, 1, false,
+                                     false, sink.get()) < 0)
             return Err(TextError::Unsupported);
         if (sink->path.outline.commands.is_empty()) {
             auto metrics = measure(index);
-            if (metrics.is_err()) return Err(metrics.unwrap_err());
-            if (metrics->ink.width > 0 && metrics->ink.height > 0) return Err(TextError::Unsupported);
+            if (metrics.is_err())
+                return Err(metrics.unwrap_err());
+            if (metrics->ink.width > 0 && metrics->ink.height > 0)
+                return Err(TextError::Unsupported);
         }
         return sink->path.finish();
     }
-    auto rasterize(Index index, Scalar scale, const TextAllocator &allocator) -> Result<GlyphBitmap, TextError> {
+    auto rasterize(Index index, Scalar scale, const TextAllocator &allocator)
+        -> Result<GlyphBitmap, TextError> {
         if (index >= font->GetGlyphCount())
             return Err(TextError::InvalidIndex);
         Scalar em = size * scale;
@@ -455,21 +462,27 @@ struct Face {
         return Ok(rstd::move(result));
     }
 };
-auto font_resource(const SourceData &source) -> Result<dw::Owned<dw::IDWriteFontResource>, TextError> {
+auto font_resource(const SourceData &source)
+    -> Result<dw::Owned<dw::IDWriteFontResource>, TextError> {
     dw::Owned<dw::IDWriteFontFace5> face;
-    if (dw::query(source.pattern.get(), face) < 0) return Err(TextError::Unsupported);
+    if (dw::query(source.pattern.get(), face) < 0)
+        return Err(TextError::Unsupported);
     dw::Owned<dw::IDWriteFontResource> resource;
-    if (face->GetFontResource(resource.put()) < 0) return Err(TextError::Font);
+    if (face->GetFontResource(resource.put()) < 0)
+        return Err(TextError::Font);
     return Ok(rstd::move(resource));
 }
 auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
     auto loaded = font_resource(source);
-    if (loaded.is_err()) return Err(loaded.unwrap_err());
+    if (loaded.is_err())
+        return Err(loaded.unwrap_err());
     auto resource = rstd::move(loaded).unwrap();
     Vec<FontAxis> result;
-    if (!resource->HasVariations()) return Ok(rstd::move(result));
+    if (!resource->HasVariations())
+        return Ok(rstd::move(result));
     auto count = resource->GetFontAxisCount();
-    if (count > 4096) return Err(TextError::Limit);
+    if (count > 4096)
+        return Err(TextError::Limit);
     Vec<dw::DWRITE_FONT_AXIS_RANGE> ranges;
     Vec<dw::DWRITE_FONT_AXIS_VALUE> defaults;
     ranges.resize(usize(count), dw::DWRITE_FONT_AXIS_RANGE{});
@@ -478,17 +491,19 @@ auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
         resource->GetDefaultFontAxisValues(defaults.as_mut_slice().as_raw_ptr(), count) < 0)
         return Err(TextError::Font);
     for (unsigned i{}; i < count; ++i) {
-        if (!(resource->GetFontAxisAttributes(i) & dw::DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE)) continue;
+        if (!(resource->GetFontAxisAttributes(i) & dw::DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE))
+            continue;
         auto range = ranges[usize(i)];
         auto value = defaults[usize(i)];
-        if (range.axisTag != value.axisTag) return Err(TextError::Font);
-        result.push({__builtin_bswap32(Index(range.axisTag)), range.minValue, value.value, range.maxValue});
+        if (range.axisTag != value.axisTag)
+            return Err(TextError::Font);
+        result.push(
+            {__builtin_bswap32(Index(range.axisTag)), range.minValue, value.value, range.maxValue});
     }
     return Ok(rstd::move(result));
 }
 auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits limits,
-                slice<FontVariation> variations)
-    -> Result<empty, TextError> {
+                slice<FontVariation> variations) -> Result<empty, TextError> {
     face.context = Some(source.context->clone());
     if (source.loader.is_some())
         face.loader = Some(source.loader->clone());
@@ -496,7 +511,8 @@ auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits li
         face.font = dw::retain(source.pattern.get());
     } else {
         auto loaded = font_resource(source);
-        if (loaded.is_err()) return Err(loaded.unwrap_err());
+        if (loaded.is_err())
+            return Err(loaded.unwrap_err());
         auto resource = rstd::move(loaded).unwrap();
         Vec<dw::DWRITE_FONT_AXIS_VALUE> values;
         values.reserve(variations.len());
@@ -504,8 +520,9 @@ auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits li
             values.push({static_cast<dw::DWRITE_FONT_AXIS_TAG>(__builtin_bswap32(coordinate.tag)),
                          static_cast<float>(coordinate.value)});
         dw::Owned<dw::IDWriteFontFace5> instance;
-        if (resource->CreateFontFace(source.pattern->GetSimulations(), values.as_slice().as_raw_ptr(),
-                                     static_cast<unsigned>(values.len().to_primitive()), instance.put()) < 0)
+        if (resource->CreateFontFace(
+                source.pattern->GetSimulations(), values.as_slice().as_raw_ptr(),
+                static_cast<unsigned>(values.len().to_primitive()), instance.put()) < 0)
             return Err(TextError::Font);
         face.font = dw::retain(static_cast<dw::IDWriteFontFace3 *>(instance.get()));
     }

@@ -11,13 +11,15 @@ using namespace rstd::literals;
 TEST(VectextPlatform, OriginalRasterizerStillSupportsDefaultRequests) {
     struct LegacyRasterizer final : FontRasterizer {
         auto rasterize(Index glyph, Scalar scale) const -> Result<GlyphBitmap, TextError> override {
-            if (glyph != 1) return Err(TextError::InvalidIndex);
+            if (glyph != 1)
+                return Err(TextError::InvalidIndex);
             return Ok(GlyphBitmap{0, 0, {}, scale, {}});
         }
     };
     auto rasterizer = Box<LegacyRasterizer>::make();
-    FontInstance font(String::make("Test rasterizer"_str),
-                      Box<FontRasterizer>::from_raw(rstd::move(rasterizer).into_raw().cast<FontRasterizer>()));
+    FontInstance font(
+        String::make("Test rasterizer"_str),
+        Box<FontRasterizer>::from_raw(rstd::move(rasterizer).into_raw().cast<FontRasterizer>()));
     EXPECT_FALSE(font.supports_raster_options());
     EXPECT_EQ(font.rasterize(1, 2).unwrap().scale, 2.);
     EXPECT_EQ(font.rasterize(2, 1, {}).unwrap_err(), TextError::InvalidIndex);
@@ -28,7 +30,8 @@ TEST(VectextPlatform, OriginalRasterizerStillSupportsDefaultRequests) {
 #if __is_target_os(linux) && !__is_target_environment(android)
 TEST(VectextFreeType, NativeHintingUsesFontconfigAndWindowScale) {
     SystemTextService service(isolated_collection());
-    TextRequest request{.text = "Hj\nHj"_str, .family = "DejaVu Sans"_str, .language = "en"_str, .size = 14};
+    TextRequest request{
+        .text = "Hj\nHj"_str, .family = "DejaVu Sans"_str, .language = "en"_str, .size = 14};
     const auto layout = service.layout(request).unwrap();
     const auto glyph = layout.glyphs()[usize()];
     const auto &font = layout.fonts()[usize(glyph.font)];
@@ -78,7 +81,8 @@ TEST(VectextFreeType, NativeHintingUsesFontconfigAndWindowScale) {
 
 TEST(VectextFreeType, LightHintingAndQuarterPixelRasterization) {
     const auto same_bitmap = [](const GlyphBitmap &a, const GlyphBitmap &b) {
-        if (a.width != b.width || a.height != b.height || a.origin != b.origin || a.scale != b.scale)
+        if (a.width != b.width || a.height != b.height || a.origin != b.origin ||
+            a.scale != b.scale)
             return false;
         for (usize i{}; i < a.coverage.len(); ++i)
             if (a.coverage[i] != b.coverage[i])
@@ -94,7 +98,8 @@ TEST(VectextFreeType, LightHintingAndQuarterPixelRasterization) {
     const auto initial = font.rasterize(glyph.glyph, 1).unwrap();
     const auto outline = font.outline(glyph.glyph).unwrap();
     const auto light = font.rasterize(glyph.glyph, 1, {.hinting = GlyphHinting::Light}).unwrap();
-    const auto phase = font.rasterize(glyph.glyph, 1, {.hinting = GlyphHinting::Light, .x_phase = 3}).unwrap();
+    const auto phase =
+        font.rasterize(glyph.glyph, 1, {.hinting = GlyphHinting::Light, .x_phase = 3}).unwrap();
     ASSERT_FALSE(phase.coverage.is_empty());
     EXPECT_FALSE(same_bitmap(initial, light));
     EXPECT_FALSE(same_bitmap(light, phase));

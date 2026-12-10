@@ -12,17 +12,23 @@ struct GlyphMetrics {
 };
 inline auto color_bitmap_fits(Index width, Index height, const TextLimits &limits) -> bool {
     return width <= limits.bitmap_extent && height <= limits.bitmap_extent &&
-           (!height || Serial(width) * 4 <= rstd::cmp::min(limits.bitmap_bytes, Serial(usize::MAX.to_primitive())) / height);
+           (!height ||
+            Serial(width) * 4 <=
+                rstd::cmp::min(limits.bitmap_bytes, Serial(usize::MAX.to_primitive())) / height);
 }
-inline auto bitmap_color(Index width, Index height, const unsigned char *bytes, rstd::int64_t stride,
-                         const TextLimits &limits, const TextAllocator &allocator)
+inline auto bitmap_color(Index width, Index height, const unsigned char *bytes,
+                         rstd::int64_t stride, const TextLimits &limits,
+                         const TextAllocator &allocator)
     -> Result<TextBuffer<unsigned char>, TextError> {
-    if (!color_bitmap_fits(width, height, limits)) return Err(TextError::Limit);
+    if (!color_bitmap_fits(width, height, limits))
+        return Err(TextError::Limit);
     const auto row_bytes = Serial(width) * 4;
     TextBuffer<unsigned char> rgba(allocator.clone());
-    if (!width || !height) return Ok(rstd::move(rgba));
+    if (!width || !height)
+        return Ok(rstd::move(rgba));
     const auto pitch = stride < 0 ? -static_cast<rstd::int64_t>(stride) : stride;
-    if (!bytes || static_cast<Serial>(pitch) < row_bytes) return Err(TextError::Raster);
+    if (!bytes || static_cast<Serial>(pitch) < row_bytes)
+        return Err(TextError::Raster);
     rgba.reserve(usize(row_bytes * height));
     for (Index y{}; y < height; ++y) {
         auto row = bytes + (stride < 0 ? height - 1 - y : y) * pitch;
@@ -32,7 +38,8 @@ inline auto bitmap_color(Index width, Index height, const unsigned char *bytes, 
             for (int channel = 2; channel >= 0; --channel) {
                 const auto normalized = alpha ? Scalar(pixel[channel]) / alpha : 0;
                 const auto srgb = normalized > 1 ? 1 : normalized;
-                const auto linear = srgb <= .04045 ? srgb / 12.92 : __builtin_pow((srgb + .055) / 1.055, 2.4);
+                const auto linear =
+                    srgb <= .04045 ? srgb / 12.92 : __builtin_pow((srgb + .055) / 1.055, 2.4);
                 rgba.push(static_cast<unsigned char>(linear * alpha + .5));
             }
             rgba.push(static_cast<unsigned char>(alpha));
@@ -46,10 +53,12 @@ struct GlyphOutlineBuilder {
     Option<TextError> error;
     bool open{};
 
-    explicit GlyphOutlineBuilder(const TextAllocator &allocator) : outline{TextBuffer<GlyphOutlineCommand>(allocator.clone())} {}
+    explicit GlyphOutlineBuilder(const TextAllocator &allocator)
+        : outline{TextBuffer<GlyphOutlineCommand>(allocator.clone())} {}
 
     void push(GlyphOutlineCommand command) {
-        if (error) return;
+        if (error)
+            return;
         if (outline.commands.len() >= usize(65536)) {
             error = Some(TextError::Limit);
             return;
@@ -70,14 +79,18 @@ struct GlyphOutlineBuilder {
     }
     void line(Point to) { push({GlyphOutlineVerb::Line, to}); }
     void quadratic(Point control, Point to) { push({GlyphOutlineVerb::Quadratic, to, control}); }
-    void cubic(Point first, Point second, Point to) { push({GlyphOutlineVerb::Cubic, to, first, second}); }
+    void cubic(Point first, Point second, Point to) {
+        push({GlyphOutlineVerb::Cubic, to, first, second});
+    }
     void close() {
-        if (open) push({GlyphOutlineVerb::Close});
+        if (open)
+            push({GlyphOutlineVerb::Close});
         open = false;
     }
     auto finish() -> Result<GlyphOutline, TextError> {
         close();
-        if (error) return Err(*error);
+        if (error)
+            return Err(*error);
         return Ok(rstd::move(outline));
     }
 };

@@ -31,7 +31,8 @@ TEST(CharacterSpacing, AdvancesQueriesAndDefaultAreConsistent) {
         for (Index i{}; i < 3; ++i) {
             auto &glyph = spaced.glyphs()[usize(i)];
             EXPECT_TRUE(near(glyph.position.x, original.glyphs()[usize(i)].position.x + i * gap));
-            EXPECT_TRUE(near(glyph.advance, original.glyphs()[usize(i)].advance + (i < 2 ? gap : 0)));
+            EXPECT_TRUE(
+                near(glyph.advance, original.glyphs()[usize(i)].advance + (i < 2 ? gap : 0)));
             EXPECT_TRUE(near(spaced.caret(i).unwrap().bounds.x, glyph.position.x));
             EXPECT_EQ(spaced.hit({glyph.position.x, 1}).unwrap().byte_index, i);
         }
@@ -46,7 +47,8 @@ TEST(CharacterSpacing, AdvancesQueriesAndDefaultAreConsistent) {
 TEST(CharacterSpacing, WrapAlignmentAndNewlinesExcludeTrailingSpacing) {
     auto service = fixed_service();
     auto glyph_width = service.layout({.text = "H"_str}).unwrap().logical_bounds().width;
-    TextRequest request{.text = "HHH"_str, .width = Some(glyph_width * 2 + 4), .character_spacing = 4};
+    TextRequest request{
+        .text = "HHH"_str, .width = Some(glyph_width * 2 + 4), .character_spacing = 4};
     auto wrapped = service.layout(request).unwrap();
     ASSERT_EQ(wrapped.lines().len(), usize(2));
     EXPECT_EQ(wrapped.lines()[usize()].byte_end, Index(2));
@@ -55,7 +57,8 @@ TEST(CharacterSpacing, WrapAlignmentAndNewlinesExcludeTrailingSpacing) {
     request.width = Some(glyph_width);
     auto singles = service.layout(request).unwrap();
     ASSERT_EQ(singles.lines().len(), usize(3));
-    for (const auto &line : singles.lines()) EXPECT_TRUE(near(line.logical.width, glyph_width));
+    for (const auto &line : singles.lines())
+        EXPECT_TRUE(near(line.logical.width, glyph_width));
     request.text = "HH\nH\n"_str;
     request.width = Some(Scalar(100));
     request.alignment = TextAlignment::Center;
@@ -137,13 +140,16 @@ TEST(CharacterSpacing, InlineObjectsAndScalarBoundariesShareTheSameAdvances) {
     auto service = fixed_service();
     auto text = "A\uFFFCé"_str;
     TextInlineObject object{{1, 4}, 10, 8, 2, {0, -8, 10, 10}};
-    auto objects = TextInlineObjects::create(text, slice<TextInlineObject>::from_raw_parts(&object, usize(1))).unwrap();
+    auto objects =
+        TextInlineObjects::create(text, slice<TextInlineObject>::from_raw_parts(&object, usize(1)))
+            .unwrap();
     TextRequest request{.text = text, .wrap = TextWrap::None, .inline_objects = objects};
     auto base = service.layout(request).unwrap();
     request.character_spacing = 3;
     auto spaced = service.layout(request).unwrap();
     EXPECT_TRUE(near(spaced.logical_bounds().width, base.logical_bounds().width + 6));
-    EXPECT_TRUE(near(spaced.inline_boxes()[usize()].logical.x, base.inline_boxes()[usize()].logical.x + 3));
+    EXPECT_TRUE(
+        near(spaced.inline_boxes()[usize()].logical.x, base.inline_boxes()[usize()].logical.x + 3));
     EXPECT_EQ(spaced.inline_boxes()[usize()].logical.width, Scalar(13));
     EXPECT_TRUE(near(spaced.glyphs()[usize(1)].position.x, base.glyphs()[usize(1)].position.x + 6));
     EXPECT_TRUE(near(spaced.caret(4).unwrap().bounds.x, spaced.glyphs()[usize(1)].position.x));
@@ -163,8 +169,13 @@ TEST(CharacterSpacing, EllipsisFitsIncludingInternalSpacingAndNoTrailingGap) {
     auto digit = service.layout({.text = "0"_str}).unwrap().logical_bounds().width;
     auto dot = service.layout({.text = "."_str}).unwrap().logical_bounds().width;
     Scalar gap = 2, width = 2 * digit + 3 * dot + 4 * gap;
-    auto layout = service.layout({.text = "00000000000000000000"_str, .width = Some(width),
-        .max_lines = 1, .overflow = TextOverflow::ThreeDots, .character_spacing = gap}).unwrap();
+    auto layout = service
+                      .layout({.text = "00000000000000000000"_str,
+                               .width = Some(width),
+                               .max_lines = 1,
+                               .overflow = TextOverflow::ThreeDots,
+                               .character_spacing = gap})
+                      .unwrap();
     EXPECT_EQ(layout.hidden_range(), Some(TextRange{2, 20}));
     ASSERT_EQ(layout.glyphs().len(), usize(5));
     EXPECT_TRUE(near(layout.logical_bounds().width, width));
@@ -180,11 +191,16 @@ TEST(CharacterSpacing, InvalidValuesAndNonmonotoneAdvancesAreRejected) {
     auto service = fixed_service();
     const Scalar invalid[]{__builtin_nan(""), __builtin_inf(), -__builtin_inf()};
     for (auto value : invalid) {
-        EXPECT_EQ(service.layout({.text = "AA"_str, .character_spacing = value}).unwrap_err(), TextError::InvalidValue);
-        TextFormat format; format.character_spacing = value; EXPECT_FALSE(format.valid());
+        EXPECT_EQ(service.layout({.text = "AA"_str, .character_spacing = value}).unwrap_err(),
+                  TextError::InvalidValue);
+        TextFormat format;
+        format.character_spacing = value;
+        EXPECT_FALSE(format.valid());
     }
-    EXPECT_EQ(service.layout({.text = "AA"_str, .character_spacing = 1048577}).unwrap_err(), TextError::Limit);
-    EXPECT_EQ(service.layout({.text = "AA"_str, .character_spacing = -100}).unwrap_err(), TextError::Unsupported);
+    EXPECT_EQ(service.layout({.text = "AA"_str, .character_spacing = 1048577}).unwrap_err(),
+              TextError::Limit);
+    EXPECT_EQ(service.layout({.text = "AA"_str, .character_spacing = -100}).unwrap_err(),
+              TextError::Unsupported);
     EXPECT_TRUE(service.layout({.text = "A"_str, .character_spacing = -100}).is_ok());
     auto empty = service.layout({.text = ""_str, .character_spacing = 5}).unwrap();
     EXPECT_EQ(empty.logical_bounds().width, Scalar(0));
@@ -199,7 +215,8 @@ TEST(LineHeight, AlignmentDistributesLeadingAroundTheNaturalLine) {
     constexpr Scalar leading = 10;
     request.line_height = Some(natural_line.logical.height + leading);
     const TextLineHeightAlignment alignments[]{TextLineHeightAlignment::Top,
-        TextLineHeightAlignment::Center, TextLineHeightAlignment::Bottom};
+                                               TextLineHeightAlignment::Center,
+                                               TextLineHeightAlignment::Bottom};
     const Scalar offsets[]{0, leading / 2, leading};
     for (Index i{}; i < 3; ++i) {
         request.line_height_alignment = alignments[i];
@@ -213,7 +230,8 @@ TEST(LineHeight, AlignmentDistributesLeadingAroundTheNaturalLine) {
         EXPECT_EQ(line.ascent, natural_line.ascent);
         EXPECT_EQ(line.descent, natural_line.descent);
         EXPECT_EQ(layout.glyphs()[usize()].position.y, line.baseline);
-        EXPECT_TRUE(near(layout.typographic_bounds().y, natural.typographic_bounds().y + offsets[i]));
+        EXPECT_TRUE(
+            near(layout.typographic_bounds().y, natural.typographic_bounds().y + offsets[i]));
         EXPECT_TRUE(near(layout.ink_bounds().y, natural.ink_bounds().y + offsets[i]));
         EXPECT_EQ(layout.caret(0).unwrap().bounds.height, line.logical.height);
         auto boxes = layout.range_boxes({0, 1}).unwrap();
@@ -229,8 +247,10 @@ TEST(LineHeight, HardAndSoftBreaksKeepEveryLineBox) {
     auto natural = service.layout({.text = "A"_str}).unwrap();
     const auto height = natural.logical_bounds().height + 10;
     constexpr Scalar gap = 3;
-    TextRequest request{.text = "AAA\n\nA"_str, .width = Some(natural.logical_bounds().width * 1.5),
-        .line_spacing = gap, .line_height = Some(Scalar(height))};
+    TextRequest request{.text = "AAA\n\nA"_str,
+                        .width = Some(natural.logical_bounds().width * 1.5),
+                        .line_spacing = gap,
+                        .line_height = Some(Scalar(height))};
     auto layout = service.layout(request).unwrap();
     ASSERT_EQ(layout.lines().len(), usize(5));
     EXPECT_EQ(layout.lines()[usize(3)].logical.width, Scalar(0));
@@ -257,10 +277,13 @@ TEST(LineHeight, TallInlineObjectExpandsItsLineAndKeepsItsBaseline) {
     auto font = service.layout({.text = "A"_str}).unwrap();
     const auto native_height = font.logical_bounds().height;
     const auto object_ascent = native_height + 20;
-    const TextInlineObject object{{1, 4}, 10, object_ascent, 2, {0, -object_ascent, 10, object_ascent + 2}};
+    const TextInlineObject object{
+        {1, 4}, 10, object_ascent, 2, {0, -object_ascent, 10, object_ascent + 2}};
     TextRequest request{.text = "A\uFFFCA\nA"_str};
-    request.inline_objects = TextInlineObjects::create(request.text,
-        slice<TextInlineObject>::from_raw_parts(&object, usize(1))).unwrap();
+    request.inline_objects =
+        TextInlineObjects::create(request.text,
+                                  slice<TextInlineObject>::from_raw_parts(&object, usize(1)))
+            .unwrap();
     auto natural = service.layout(request).unwrap();
     request.line_height = Some(native_height + 10);
     auto layout = service.layout(request).unwrap();
@@ -282,10 +305,13 @@ TEST(LineHeight, TallInlineObjectExpandsItsLineAndKeepsItsBaseline) {
 TEST(LineHeight, ExplicitLineBoxControlsAdvanceAndAutoSize) {
     auto collection = FontCollection::create({.system_fonts = false}).unwrap();
     auto bytes = font_data("DejaVuSans.ttf"_str);
-    auto source = collection.register_font(bytes.as_slice(), 0, Some(FontMetrics{.75, .25, .75})).unwrap();
+    auto source =
+        collection.register_font(bytes.as_slice(), 0, Some(FontMetrics{.75, .25, .75})).unwrap();
     auto service = SystemTextService(collection);
-    TextRequest request{.text = "A\nA"_str, .size = 16, .source = Some(source),
-        .line_advance = TextLineAdvance::FontHeight};
+    TextRequest request{.text = "A\nA"_str,
+                        .size = 16,
+                        .source = Some(source),
+                        .line_advance = TextLineAdvance::FontHeight};
     auto native = service.layout(request).unwrap();
     EXPECT_TRUE(native.line_height().is_none());
     EXPECT_EQ(native.lines()[usize()].logical.height, 16.);
@@ -315,9 +341,9 @@ TEST(LineHeight, BuilderAndValidation) {
     EXPECT_EQ(centered.line_height, Some(Scalar(20)));
     EXPECT_EQ(centered.line_height_alignment, TextLineHeightAlignment::Center);
     auto bottom = TextFormatBuilder{}
-        .line_height(Some(Scalar(24)))
-        .line_height_alignment(TextLineHeightAlignment::Bottom)
-        .build();
+                      .line_height(Some(Scalar(24)))
+                      .line_height_alignment(TextLineHeightAlignment::Bottom)
+                      .build();
     EXPECT_EQ(bottom.line_height, Some(Scalar(24)));
     EXPECT_EQ(bottom.line_height_alignment, TextLineHeightAlignment::Bottom);
     EXPECT_TRUE(builder.line_height(None<Scalar>()).build().line_height.is_none());
@@ -325,10 +351,12 @@ TEST(LineHeight, BuilderAndValidation) {
     const Scalar invalid[]{-1, __builtin_inf(), __builtin_nan("")};
     for (auto height : invalid) {
         EXPECT_FALSE(TextFormatBuilder{}.line_height(height).build().valid());
-        EXPECT_EQ(service.layout({.line_height = Some(Scalar(height))}).unwrap_err(), TextError::InvalidValue);
+        EXPECT_EQ(service.layout({.line_height = Some(Scalar(height))}).unwrap_err(),
+                  TextError::InvalidValue);
     }
-    EXPECT_EQ(service.layout({.line_height = Some(Scalar(1048577))}).unwrap_err(), TextError::Limit);
+    EXPECT_EQ(service.layout({.line_height = Some(Scalar(1048577))}).unwrap_err(),
+              TextError::Limit);
     EXPECT_EQ(service.layout({.line_height_alignment = TextLineHeightAlignment(99)}).unwrap_err(),
-        TextError::InvalidValue);
+              TextError::InvalidValue);
 }
-}
+} // namespace

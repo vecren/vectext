@@ -6,8 +6,7 @@ using Scalar = double;
 using Serial = rstd::uint64_t;
 using Index = rstd::uint32_t;
 using TextAllocator = rstd::alloc::SharedAllocator;
-template <class T>
-using TextBuffer = ::alloc::vec::Vec<T, TextAllocator>;
+template <class T> using TextBuffer = ::alloc::vec::Vec<T, TextAllocator>;
 
 inline auto finite(Scalar value) -> bool { return __builtin_isfinite(value); }
 

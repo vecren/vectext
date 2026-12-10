@@ -61,7 +61,8 @@ auto source_metadata(SourceData &source) -> Result<empty, TextError> {
     return Ok(empty{});
 }
 struct Config;
-auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str>) -> Result<SourceData, TextError> {
+auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str>)
+    -> Result<SourceData, TextError> {
     SourceData source;
     source.bytes = rstd::move(bytes);
     source.index = index;
@@ -207,32 +208,41 @@ struct Face {
         return glyphs[0];
     }
     auto font_table(Index tag) -> Result<Vec<unsigned char>, TextError> {
-        Owned<cf::CFDataRef> data(ct::CTFontCopyTable(font.get(), tag, ct::kCTFontTableOptionNoOptions));
-        if (!data) return Ok(Vec<unsigned char>{});
+        Owned<cf::CFDataRef> data(
+            ct::CTFontCopyTable(font.get(), tag, ct::kCTFontTableOptionNoOptions));
+        if (!data)
+            return Ok(Vec<unsigned char>{});
         const auto size = static_cast<Serial>(cf::CFDataGetLength(data.get()));
-        if (!size) return Ok(Vec<unsigned char>{});
-        if (size > limits.font_bytes || size > ~Index{}) return Err(TextError::Limit);
+        if (!size)
+            return Ok(Vec<unsigned char>{});
+        if (size > limits.font_bytes || size > ~Index{})
+            return Err(TextError::Limit);
         return Ok(Vec<unsigned char>::from(
             slice<unsigned char>::from_raw_parts(cf::CFDataGetBytePtr(data.get()), usize(size))));
     }
     auto current_variations() -> Result<Vec<FontVariation>, TextError> {
         Vec<FontVariation> result;
         Owned<cf::CFDictionaryRef> coordinates(ct::CTFontCopyVariation(font.get()));
-        if (!coordinates) return Ok(rstd::move(result));
+        if (!coordinates)
+            return Ok(rstd::move(result));
         const auto count = cf::CFDictionaryGetCount(coordinates.get());
-        if (!count) return Ok(rstd::move(result));
-        if (count > 4096) return Err(TextError::Limit);
+        if (!count)
+            return Ok(rstd::move(result));
+        if (count > 4096)
+            return Err(TextError::Limit);
         Vec<const void *> keys, values;
         keys.resize(usize(count), nullptr);
         values.resize(usize(count), nullptr);
         cf::CFDictionaryGetKeysAndValues(coordinates.get(), keys.as_mut_slice().as_raw_ptr(),
-                                          values.as_mut_slice().as_raw_ptr());
+                                         values.as_mut_slice().as_raw_ptr());
         result.reserve(usize(count));
         for (usize i{}; i < usize(count); ++i) {
             rstd::int64_t tag{};
             Scalar value{};
-            if (!cf::CFNumberGetValue(static_cast<cf::CFNumberRef>(keys[i]), cf::kCFNumberSInt64Type, &tag) ||
-                !cf::CFNumberGetValue(static_cast<cf::CFNumberRef>(values[i]), cf::kCFNumberDoubleType, &value) ||
+            if (!cf::CFNumberGetValue(static_cast<cf::CFNumberRef>(keys[i]),
+                                      cf::kCFNumberSInt64Type, &tag) ||
+                !cf::CFNumberGetValue(static_cast<cf::CFNumberRef>(values[i]),
+                                      cf::kCFNumberDoubleType, &value) ||
                 tag < 0 || tag > ~Index{} || !finite(value))
                 return Err(TextError::Font);
             result.push({Index(tag), value});
@@ -253,19 +263,24 @@ struct Face {
                                 bounds.size.width, bounds.size.height}});
     }
     auto empty_glyph(Index index) -> Result<empty, TextError> {
-        if (color_capable) return Err(TextError::Unsupported);
+        if (color_capable)
+            return Err(TextError::Unsupported);
         auto metrics = measure(index);
-        if (metrics.is_err()) return Err(metrics.unwrap_err());
-        if (metrics->ink.width > 0 && metrics->ink.height > 0) return Err(TextError::Unsupported);
+        if (metrics.is_err())
+            return Err(metrics.unwrap_err());
+        if (metrics->ink.width > 0 && metrics->ink.height > 0)
+            return Err(TextError::Unsupported);
         return Ok(empty{});
     }
     auto outline(Index index, const TextAllocator &allocator) -> Result<GlyphOutline, TextError> {
-        if (index >= ct::CTFontGetGlyphCount(font.get())) return Err(TextError::InvalidIndex);
+        if (index >= ct::CTFontGetGlyphCount(font.get()))
+            return Err(TextError::InvalidIndex);
         ffi::Owner<rstd::mtp::rm_ptr<cg::CGPathRef>, cg::CGPathRelease> path(
             ct::CTFontCreatePathForGlyph(font.get(), static_cast<cg::CGGlyph>(index), nullptr));
         if (!path || cg::CGPathIsEmpty(path.get())) {
             auto status = empty_glyph(index);
-            if (status.is_err()) return Err(status.unwrap_err());
+            if (status.is_err())
+                return Err(status.unwrap_err());
             return Ok(GlyphOutline{});
         }
         GlyphOutlineBuilder builder(allocator);
@@ -276,16 +291,27 @@ struct Face {
                 return Point{value.x, -value.y};
             };
             switch (element->type) {
-            case cg::kCGPathElementMoveToPoint: output.move(point(0)); break;
-            case cg::kCGPathElementAddLineToPoint: output.line(point(0)); break;
-            case cg::kCGPathElementAddQuadCurveToPoint: output.quadratic(point(0), point(1)); break;
-            case cg::kCGPathElementAddCurveToPoint: output.cubic(point(0), point(1), point(2)); break;
-            case cg::kCGPathElementCloseSubpath: output.close(); break;
+            case cg::kCGPathElementMoveToPoint:
+                output.move(point(0));
+                break;
+            case cg::kCGPathElementAddLineToPoint:
+                output.line(point(0));
+                break;
+            case cg::kCGPathElementAddQuadCurveToPoint:
+                output.quadratic(point(0), point(1));
+                break;
+            case cg::kCGPathElementAddCurveToPoint:
+                output.cubic(point(0), point(1), point(2));
+                break;
+            case cg::kCGPathElementCloseSubpath:
+                output.close();
+                break;
             }
         });
         return builder.finish();
     }
-    auto rasterize(Index index, Scalar scale, const TextAllocator &allocator) -> Result<GlyphBitmap, TextError> {
+    auto rasterize(Index index, Scalar scale, const TextAllocator &allocator)
+        -> Result<GlyphBitmap, TextError> {
         if (index >= ct::CTFontGetGlyphCount(font.get()))
             return Err(TextError::InvalidIndex);
         auto transform = cg::CGAffineTransformMakeScale(scale, scale);
@@ -293,7 +319,8 @@ struct Face {
             ct::CTFontCreatePathForGlyph(font.get(), static_cast<cg::CGGlyph>(index), &transform));
         if (!path || cg::CGPathIsEmpty(path.get())) {
             auto status = empty_glyph(index);
-            if (status.is_err()) return Err(status.unwrap_err());
+            if (status.is_err())
+                return Err(status.unwrap_err());
             return Ok(GlyphBitmap{0, 0, {}, scale, {}});
         }
         auto bounds = cg::CGPathGetPathBoundingBox(path.get());
@@ -307,9 +334,11 @@ struct Face {
         if (width > limits.bitmap_extent || height > limits.bitmap_extent ||
             width * height > limits.bitmap_bytes)
             return Err(TextError::Limit);
-        GlyphBitmap result{
-            static_cast<Index>(width), static_cast<Index>(height), {left, -top}, scale,
-            TextBuffer<unsigned char>(allocator.clone())};
+        GlyphBitmap result{static_cast<Index>(width),
+                           static_cast<Index>(height),
+                           {left, -top},
+                           scale,
+                           TextBuffer<unsigned char>(allocator.clone())};
         if (!result.width || !result.height)
             return Ok(rstd::move(result));
         result.coverage.resize(usize(result.width) * usize(result.height), 0);
@@ -336,16 +365,20 @@ auto source_bytes(const SourceData &source) -> Serial { return source.bytes.len(
 auto source_bold(const SourceData &source) -> bool { return source.traits & ct::kCTFontBoldTrait; }
 auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
     NativeFont font(ct::CTFontCreateWithFontDescriptor(source.pattern.get(), 16, nullptr));
-    if (!font) return Err(TextError::Font);
+    if (!font)
+        return Err(TextError::Font);
     Owned<cf::CFArrayRef> axes(ct::CTFontCopyVariationAxes(font.get()));
     Vec<FontAxis> result;
-    if (!axes) return Ok(rstd::move(result));
+    if (!axes)
+        return Ok(rstd::move(result));
     auto count = cf::CFArrayGetCount(axes.get());
-    if (count > 4096) return Err(TextError::Limit);
+    if (count > 4096)
+        return Err(TextError::Limit);
     Owned<cf::CFDictionaryRef> selected(ct::CTFontCopyVariation(font.get()));
     for (cf::CFIndex i{}; i < count; ++i) {
         auto item = static_cast<cf::CFDictionaryRef>(cf::CFArrayGetValueAtIndex(axes.get(), i));
-        if (!item) return Err(TextError::Font);
+        if (!item)
+            return Err(TextError::Font);
         auto identifier = static_cast<cf::CFNumberRef>(
             cf::CFDictionaryGetValue(item, ct::kCTFontVariationAxisIdentifierKey));
         rstd::int64_t tag{};
@@ -362,8 +395,10 @@ auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
             !read(ct::kCTFontVariationAxisDefaultValueKey, axis.default_value))
             return Err(TextError::Font);
         if (selected) {
-            auto current = static_cast<cf::CFNumberRef>(cf::CFDictionaryGetValue(selected.get(), identifier));
-            if (current && !cf::CFNumberGetValue(current, cf::kCFNumberDoubleType, &axis.default_value))
+            auto current =
+                static_cast<cf::CFNumberRef>(cf::CFDictionaryGetValue(selected.get(), identifier));
+            if (current &&
+                !cf::CFNumberGetValue(current, cf::kCFNumberDoubleType, &axis.default_value))
                 return Err(TextError::Font);
         }
         result.push(FontAxis(axis));
@@ -371,25 +406,28 @@ auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
     return Ok(rstd::move(result));
 }
 auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits limits,
-                slice<FontVariation> variations)
-    -> Result<empty, TextError> {
+                slice<FontVariation> variations) -> Result<empty, TextError> {
     auto descriptor = retain(source.pattern.get());
     for (auto coordinate : variations) {
         const auto tag = rstd::int64_t(coordinate.tag);
         Owned<cf::CFNumberRef> identifier(
             cf::CFNumberCreate(cf::kCFAllocatorDefault, cf::kCFNumberSInt64Type, &tag));
-        if (!identifier) return Err(TextError::Font);
-        descriptor.reset(ct::CTFontDescriptorCreateCopyWithVariation(descriptor.get(),
-                                                                      identifier.get(), coordinate.value));
-        if (!descriptor) return Err(TextError::Font);
+        if (!identifier)
+            return Err(TextError::Font);
+        descriptor.reset(ct::CTFontDescriptorCreateCopyWithVariation(
+            descriptor.get(), identifier.get(), coordinate.value));
+        if (!descriptor)
+            return Err(TextError::Font);
     }
     face.font.reset(ct::CTFontCreateWithFontDescriptor(descriptor.get(), size, nullptr));
     if (!face.font)
         return Err(TextError::Font);
-    constexpr Index color_tables[]{font_axis_tag('C', 'O', 'L', 'R'), font_axis_tag('C', 'B', 'D', 'T'),
-                                   font_axis_tag('s', 'b', 'i', 'x'), font_axis_tag('S', 'V', 'G', ' ')};
+    constexpr Index color_tables[]{
+        font_axis_tag('C', 'O', 'L', 'R'), font_axis_tag('C', 'B', 'D', 'T'),
+        font_axis_tag('s', 'b', 'i', 'x'), font_axis_tag('S', 'V', 'G', ' ')};
     for (auto table : color_tables) {
-        Owned<cf::CFDataRef> data(ct::CTFontCopyTable(face.font.get(), table, ct::kCTFontTableOptionNoOptions));
+        Owned<cf::CFDataRef> data(
+            ct::CTFontCopyTable(face.font.get(), table, ct::kCTFontTableOptionNoOptions));
         if (data) {
             face.color_capable = true;
             break;

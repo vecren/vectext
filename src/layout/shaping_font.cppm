@@ -26,8 +26,8 @@ struct AndroidShapeCharacter {
     bool grapheme_end;
 };
 
-auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters, ref<str> language, bool ligatures)
-    -> Result<TextBuffer<ShapedGlyph>, TextError>;
+auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters, ref<str> language,
+                 bool ligatures) -> Result<TextBuffer<ShapedGlyph>, TextError>;
 #else
 namespace hb = ffi::harfbuzz;
 
@@ -57,17 +57,20 @@ auto prepare_shaper(const Font &font, Font::NativeState &state) -> Result<hb::Fo
     hb::Font shaper(hb::hb_font_create_sub_font(design));
     hb::FontFunctions functions(hb::hb_font_funcs_create());
     // The same nominal advances still drive narrow layout and synthetic bold.
-    hb::hb_font_funcs_set_glyph_h_advance_func(functions.get(), nominal_shape_advance, nullptr, nullptr);
+    hb::hb_font_funcs_set_glyph_h_advance_func(functions.get(), nominal_shape_advance, nullptr,
+                                               nullptr);
     hb::hb_font_funcs_make_immutable(functions.get());
     hb::hb_font_set_funcs(shaper.get(), functions.get(), &state, nullptr);
-    if (state.shaping_error) return Err(*state.shaping_error);
+    if (state.shaping_error)
+        return Err(*state.shaping_error);
     return Ok(rstd::move(shaper));
 }
 
 auto shape_latin(const Font &font, ref<str> text, ref<str> language, bool ligatures)
     -> Result<TextBuffer<ShapedGlyph>, TextError> {
     TextBuffer<ShapedGlyph> result(font.allocator.clone());
-    if (text->is_empty()) return Ok(rstd::move(result));
+    if (text->is_empty())
+        return Ok(rstd::move(result));
     const auto length = text->len();
     if (length > usize(font.limits.text_bytes) || length > usize(INT_MAX) ||
         language->len() > usize(INT_MAX))
@@ -80,30 +83,35 @@ auto shape_latin(const Font &font, ref<str> text, ref<str> language, bool ligatu
     hb::Buffer buffer(hb::hb_buffer_create());
     hb::hb_buffer_set_direction(buffer.get(), hb::HB_DIRECTION_LTR);
     hb::hb_buffer_set_script(buffer.get(), hb::HB_SCRIPT_LATIN);
-    hb::hb_buffer_set_language(buffer.get(), hb::hb_language_from_string(
-        reinterpret_cast<const char *>(language->as_bytes().as_raw_ptr()),
-        static_cast<int>(language->len().to_primitive())));
+    hb::hb_buffer_set_language(
+        buffer.get(), hb::hb_language_from_string(
+                          reinterpret_cast<const char *>(language->as_bytes().as_raw_ptr()),
+                          static_cast<int>(language->len().to_primitive())));
     hb::hb_buffer_set_cluster_level(buffer.get(), hb::HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES);
-    hb::hb_buffer_add_utf8(buffer.get(),
-                           reinterpret_cast<const char *>(text->as_bytes().as_raw_ptr()),
-                           static_cast<int>(length.to_primitive()), 0,
-                           static_cast<int>(length.to_primitive()));
-    if (!hb::hb_buffer_allocation_successful(buffer.get())) return Err(TextError::Limit);
+    hb::hb_buffer_add_utf8(
+        buffer.get(), reinterpret_cast<const char *>(text->as_bytes().as_raw_ptr()),
+        static_cast<int>(length.to_primitive()), 0, static_cast<int>(length.to_primitive()));
+    if (!hb::hb_buffer_allocation_successful(buffer.get()))
+        return Err(TextError::Limit);
 
     constexpr hb::hb_feature_t tracking[]{{font_axis_tag('l', 'i', 'g', 'a'), 0, 0, ~0u},
                                           {font_axis_tag('c', 'l', 'i', 'g'), 0, 0, ~0u}};
     const char *const shapers[]{"ot", nullptr};
     if (!hb::hb_shape_full(state->shaper.get(), buffer.get(), ligatures ? nullptr : tracking,
-                            ligatures ? 0 : 2, shapers))
+                           ligatures ? 0 : 2, shapers))
         return Err(state->shaping_error.unwrap_or(TextError::Font));
-    if (!hb::hb_buffer_allocation_successful(buffer.get())) return Err(TextError::Limit);
-    if (state->shaping_error) return Err(*state->shaping_error);
+    if (!hb::hb_buffer_allocation_successful(buffer.get()))
+        return Err(TextError::Limit);
+    if (state->shaping_error)
+        return Err(*state->shaping_error);
 
     unsigned count{};
     const auto *infos = hb::hb_buffer_get_glyph_infos(buffer.get(), &count);
     const auto *positions = hb::hb_buffer_get_glyph_positions(buffer.get(), nullptr);
-    if (count > font.limits.glyphs) return Err(TextError::Limit);
-    if (count && (!infos || !positions)) return Err(TextError::Font);
+    if (count > font.limits.glyphs)
+        return Err(TextError::Limit);
+    if (count && (!infos || !positions))
+        return Err(TextError::Font);
     result.reserve(usize(count));
     const Scalar unit = font.size > 0 ? 1.0 / hb::design_scale : 0;
     for (unsigned i{}; i < count; ++i) {
@@ -113,7 +121,9 @@ auto shape_latin(const Font &font, ref<str> text, ref<str> language, bool ligatu
             return Err(TextError::Font);
         const auto &position = positions[i];
         auto flags = hb::hb_glyph_info_get_glyph_flags(&infos[i]);
-        result.push({infos[i].codepoint, cluster, position.x_advance * unit,
+        result.push({infos[i].codepoint,
+                     cluster,
+                     position.x_advance * unit,
                      {position.x_offset * unit, -Scalar(position.y_offset) * unit},
                      bool(flags & hb::HB_GLYPH_FLAG_UNSAFE_TO_BREAK)});
     }

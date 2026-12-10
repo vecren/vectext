@@ -9,8 +9,8 @@ namespace vectext {
 struct FontCollection::Impl {
     rstd::sync::Mutex<Collection> state;
     Impl(FontCollectionOptions options, TextAllocator allocator, platform::Config config)
-        : state(options.system_fonts, String::make(options.config_file), options.limits, rstd::move(allocator),
-                rstd::move(config)) {}
+        : state(options.system_fonts, String::make(options.config_file), options.limits,
+                rstd::move(allocator), rstd::move(config)) {}
 };
 FontCollection::FontCollection(rstd::sync::Arc<Impl> impl) : impl_(rstd::move(impl)) {}
 FontCollection::FontCollection(const FontCollection &other) : impl_(other.impl_.clone()) {}
@@ -22,7 +22,8 @@ auto FontCollection::operator=(const FontCollection &other) -> FontCollection & 
     return *this;
 }
 auto FontCollection::operator=(FontCollection &&) -> FontCollection & = default;
-auto FontCollection::create(FontCollectionOptions options, TextAllocator allocator) -> Result<FontCollection, TextError> {
+auto FontCollection::create(FontCollectionOptions options, TextAllocator allocator)
+    -> Result<FontCollection, TextError> {
     if (options.config_file->len() > usize(4096))
         return Err(TextError::Limit);
     if (rstd::str_::from_utf8(options.config_file->as_bytes()).is_err())
@@ -43,7 +44,7 @@ auto FontCollection::create(FontCollectionOptions options, TextAllocator allocat
     if (config.is_err())
         return Err(config.unwrap_err());
     return Ok(FontCollection(Arc<Impl>::make_in(allocator.clone(), options, rstd::move(allocator),
-                                               rstd::move(config).unwrap())));
+                                                rstd::move(config).unwrap())));
 }
 auto FontCollection::add_font(slice<unsigned char> bytes, Index face_index)
     -> Result<empty, TextError> {
@@ -52,11 +53,12 @@ auto FontCollection::add_font(slice<unsigned char> bytes, Index face_index)
         return Err(result.unwrap_err());
     return Ok(empty{});
 }
-auto FontCollection::register_font(slice<unsigned char> bytes, Index face_index, Option<FontMetrics> metrics)
-    -> Result<FontSource, TextError> {
+auto FontCollection::register_font(slice<unsigned char> bytes, Index face_index,
+                                   Option<FontMetrics> metrics) -> Result<FontSource, TextError> {
     auto guard = impl_->state.lock().unwrap();
     auto &state = *guard;
-    if(metrics.is_some() && !metrics->valid())return Err(TextError::InvalidValue);
+    if (metrics.is_some() && !metrics->valid())
+        return Err(TextError::InvalidValue);
     if (bytes.len().to_primitive() > state.limits.font_bytes - state.source_bytes())
         return Err(TextError::Limit);
     auto owned = TextBuffer<u8>::with_capacity_in(bytes.len(), state.allocator.clone());
@@ -73,9 +75,11 @@ auto FontCollection::register_font(slice<unsigned char> bytes, Index face_index,
 auto FontCollection::axes(FontSource handle) const -> Result<Vec<FontAxis>, TextError> {
     auto state = impl_->state.lock().unwrap();
     auto source = state->registered(handle);
-    if (source.is_none()) return Err(TextError::InvalidValue);
+    if (source.is_none())
+        return Err(TextError::InvalidValue);
     auto result = (*source)->axes();
-    if (result.is_err()) return Err(result.unwrap_err());
+    if (result.is_err())
+        return Err(result.unwrap_err());
     return Ok(Vec<FontAxis>::from(result.unwrap()));
 }
 auto FontCollection::refresh() -> Result<empty, TextError> {
@@ -104,7 +108,7 @@ auto FontCollection::stats() const -> FontStats {
     return stats;
 }
 auto FontCollection::revision() const -> Serial { return stats().revision; }
-SystemTextService::SystemTextService() : SystemTextService(TextAllocator {}) {}
+SystemTextService::SystemTextService() : SystemTextService(TextAllocator{}) {}
 SystemTextService::SystemTextService(TextAllocator allocator) {
     auto result = FontCollection::create({}, rstd::move(allocator));
     if (result.is_err())

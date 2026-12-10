@@ -59,7 +59,8 @@ using ::FT_Select_Charmap;
 using ::FT_Select_Size;
 using ::FT_Set_Char_Size;
 using ::FT_Set_Transform;
-inline constexpr auto FT_LOAD_BITMAP_METRICS_ONLY = vectext_freetype_constants::k_FT_LOAD_BITMAP_METRICS_ONLY;
+inline constexpr auto FT_LOAD_BITMAP_METRICS_ONLY =
+    vectext_freetype_constants::k_FT_LOAD_BITMAP_METRICS_ONLY;
 inline constexpr auto FT_LOAD_COLOR = vectext_freetype_constants::k_FT_LOAD_COLOR;
 inline constexpr auto FT_LOAD_SBITS_ONLY = vectext_freetype_constants::k_FT_LOAD_SBITS_ONLY;
 inline constexpr auto FT_LOAD_FORCE_AUTOHINT = vectext_freetype_constants::k_FT_LOAD_FORCE_AUTOHINT;

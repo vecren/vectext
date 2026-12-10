@@ -17,13 +17,16 @@ struct Bytes {
         return {slice<u8>::from_raw_parts(value.as_raw_ptr() + offset, usize(count))};
     }
     auto word(Serial offset) const -> Index {
-        return (Index(value[usize(offset)].to_primitive()) << 8) | value[usize(offset + 1)].to_primitive();
+        return (Index(value[usize(offset)].to_primitive()) << 8) |
+               value[usize(offset + 1)].to_primitive();
     }
     auto dword(Serial offset) const -> Index { return (word(offset) << 16) | word(offset + 2); }
 };
 
 auto fixed(Index value) -> Scalar {
-    return Scalar(value < 0x80000000 ? rstd::int64_t(value) : rstd::int64_t(value) - 0x100000000LL) / 65536;
+    return Scalar(value < 0x80000000 ? rstd::int64_t(value)
+                                     : rstd::int64_t(value) - 0x100000000LL) /
+           65536;
 }
 
 auto name_string(Bytes value) -> String {
@@ -243,7 +246,8 @@ inline auto read_sfnt(slice<u8> data, Index face) -> Result<Sfnt, TextError> {
         if (!fvar.contains(0, 16) || fvar.word(0) != 1)
             return Err(TextError::Font);
         auto start = fvar.word(4), axes = fvar.word(8), stride = fvar.word(10);
-        if (axes > 4096 || stride < 20 || start < 16 || !fvar.contains(start, Serial(axes) * stride))
+        if (axes > 4096 || stride < 20 || start < 16 ||
+            !fvar.contains(start, Serial(axes) * stride))
             return Err(TextError::Font);
         result.axes.reserve(usize(axes));
         for (Serial i{}; i < axes; ++i) {

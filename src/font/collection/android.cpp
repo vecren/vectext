@@ -109,7 +109,8 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold,
             if (input.read_exact_at(bytes.as_mut_slice().as_mut_ref(), u64()).is_err())
                 return Err(TextError::Font);
             auto path = String::make(candidate.pattern.path.as_str());
-            auto parsed = android::parse_source(c.config, rstd::move(bytes), candidate.pattern.index, path.as_str());
+            auto parsed = android::parse_source(c.config, rstd::move(bytes),
+                                                candidate.pattern.index, path.as_str());
             if (parsed.is_err())
                 return Err(parsed.unwrap_err());
             auto data = rstd::move(parsed).unwrap();
@@ -117,8 +118,8 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold,
             source = Some(retain_source(c, rstd::move(data), rstd::move(path), false));
         }
     }
-    auto loaded = c.font(source->clone(), size, bold && !platform::source_bold((*source)->data),
-                         variations);
+    auto loaded =
+        c.font(source->clone(), size, bold && !platform::source_bold((*source)->data), variations);
     if (loaded.is_err())
         return Err(loaded.unwrap_err());
     candidate.font = Some(rstd::move(loaded).unwrap());

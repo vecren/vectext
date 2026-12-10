@@ -29,7 +29,7 @@ harfbuzz = { module = "harfbuzz", version = ">= 2.3", condition = 'target.os != 
 
 [external-sources.harfbuzz]
 git = "https://github.com/harfbuzz/harfbuzz.git"
-rev = "35f656a1a2bab548ea7f54a6dd3fba2b09680d14"
+commit = "35f656a1a2bab548ea7f54a6dd3fba2b09680d14"
 
 [external-dependencies.cmake.harfbuzz]
 package = "harfbuzz"

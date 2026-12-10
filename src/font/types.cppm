@@ -22,9 +22,12 @@ struct FontStats {
 };
 // Metrics are expressed in em units and belong to one registered font source.
 struct FontMetrics {
-    Scalar ascent{},descent{},height{};
-    auto valid() const -> bool {return finite(ascent) && finite(descent) && finite(height) && ascent>=0 && descent>=0 && height>0 && ascent<=64 && descent<=64 && height<=64 && ascent+descent>0;}
-    auto operator==(const FontMetrics &) const -> bool=default;
+    Scalar ascent{}, descent{}, height{};
+    auto valid() const -> bool {
+        return finite(ascent) && finite(descent) && finite(height) && ascent >= 0 && descent >= 0 &&
+               height > 0 && ascent <= 64 && descent <= 64 && height <= 64 && ascent + descent > 0;
+    }
+    auto operator==(const FontMetrics &) const -> bool = default;
 };
 class FontCollection {
     struct Impl;
@@ -33,14 +36,15 @@ class FontCollection {
     explicit FontCollection(rstd::sync::Arc<Impl> impl);
 
   public:
-    static auto create(FontCollectionOptions options = {}, TextAllocator allocator = {}) -> Result<FontCollection, TextError>;
+    static auto create(FontCollectionOptions options = {}, TextAllocator allocator = {})
+        -> Result<FontCollection, TextError>;
     FontCollection(const FontCollection &other);
     FontCollection(FontCollection &&);
     auto operator=(const FontCollection &other) -> FontCollection &;
     auto operator=(FontCollection &&) -> FontCollection &;
     ~FontCollection();
-    auto register_font(slice<unsigned char> bytes, Index face_index = 0, Option<FontMetrics> metrics = {})
-        -> Result<FontSource, TextError>;
+    auto register_font(slice<unsigned char> bytes, Index face_index = 0,
+                       Option<FontMetrics> metrics = {}) -> Result<FontSource, TextError>;
     auto axes(FontSource source) const -> Result<Vec<FontAxis>, TextError>;
     auto add_font(slice<unsigned char> bytes, Index face_index = 0) -> Result<empty, TextError>;
     auto refresh() -> Result<empty, TextError>;

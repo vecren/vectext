@@ -47,7 +47,8 @@ TEST(VectextColorGlyph, ColorOnlyLayersKeepLayoutAndCoverage) {
 
     auto phased = font.rasterize_color(glyph.glyph, 1, {.x_phase = 3}).unwrap();
     ASSERT_TRUE(phased.is_some());
-    EXPECT_TRUE(phased->origin != color->origin || phased->rgba.as_slice() != color->rgba.as_slice());
+    EXPECT_TRUE(phased->origin != color->origin ||
+                phased->rgba.as_slice() != color->rgba.as_slice());
     auto again = font.rasterize_color(glyph.glyph, 1).unwrap();
     ASSERT_TRUE(again.is_some());
     EXPECT_EQ(again->origin, color->origin);
@@ -63,9 +64,12 @@ TEST(VectextColorGlyph, RgbaBudgetAndMonochromeBypass) {
     auto color_source = collection.register_font(color_bytes.as_slice()).unwrap();
     auto mono_source = collection.register_font(mono_bytes.as_slice()).unwrap();
     SystemTextService service(collection);
-    auto color = service.layout({.text = "A"_str, .size = 24, .source = Some(color_source)}).unwrap();
+    auto color =
+        service.layout({.text = "A"_str, .size = 24, .source = Some(color_source)}).unwrap();
     auto mono = service.layout({.text = "A"_str, .size = 24, .source = Some(mono_source)}).unwrap();
-    EXPECT_EQ(color.fonts()[usize(0)].rasterize_color(color.glyphs()[usize(0)].glyph, 1).unwrap_err(), TextError::Limit);
+    EXPECT_EQ(
+        color.fonts()[usize(0)].rasterize_color(color.glyphs()[usize(0)].glyph, 1).unwrap_err(),
+        TextError::Limit);
     const auto &font = mono.fonts()[usize(0)];
     const auto glyph = mono.glyphs()[usize(0)].glyph;
     EXPECT_EQ(font.glyph_color(glyph), GlyphColor::Monochrome);
@@ -135,9 +139,13 @@ TEST(VectextColorGlyph, ColrPaintUsesForegroundAndKeepsAdvance) {
     auto limited = FontCollection::create({.system_fonts = false, .limits = limits}).unwrap();
     auto limited_source = limited.register_font(bytes.as_slice()).unwrap();
     SystemTextService limited_service(limited);
-    auto bounded = limited_service.layout({.text = "A"_str, .size = 24, .source = Some(limited_source)}).unwrap();
+    auto bounded =
+        limited_service.layout({.text = "A"_str, .size = 24, .source = Some(limited_source)})
+            .unwrap();
     const auto &bounded_glyph = bounded.glyphs()[usize(0)];
-    EXPECT_EQ(bounded.fonts()[usize(bounded_glyph.font)].rasterize_color(bounded_glyph.glyph, 1).unwrap_err(),
+    EXPECT_EQ(bounded.fonts()[usize(bounded_glyph.font)]
+                  .rasterize_color(bounded_glyph.glyph, 1)
+                  .unwrap_err(),
               TextError::Limit);
 }
 #endif

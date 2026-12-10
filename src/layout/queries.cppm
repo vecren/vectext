@@ -17,7 +17,8 @@ struct Queries final : TextQueries {
     Option<Index> hidden;
     TextBuffer<Stop> stops;
     TextBuffer<QueryLine> lines;
-    explicit Queries(const TextAllocator &allocator) : stops(allocator.clone()), lines(allocator.clone()) {}
+    explicit Queries(const TextAllocator &allocator)
+        : stops(allocator.clone()), lines(allocator.clone()) {}
     auto hit(Point p) const -> Result<TextHit, TextError> override {
         usize low{}, high = lines.len();
         while (low < high) {
