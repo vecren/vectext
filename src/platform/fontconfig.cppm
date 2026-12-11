@@ -78,6 +78,9 @@ struct SourceData {
     Pattern pattern;
 
     auto bytes() const -> slice<u8> { return file ? (*file)->bytes() : owned.as_slice(); }
+    auto allocator() const -> const TextAllocator & {
+        return file ? (*file)->owned.allocator() : owned.allocator();
+    }
 };
 auto make_config(bool system, ref<str> path_text) -> Result<Config, TextError> {
     fc::Config result;
@@ -99,9 +102,10 @@ auto make_config(bool system, ref<str> path_text) -> Result<Config, TextError> {
 }
 
 auto parse_source(SourceData source, ref<str> path) -> Result<SourceData, TextError> {
-    ft::Library library;
+    freetype::Library library;
     ft::Face face;
-    auto opened = freetype::open_face(library, face, source.bytes(), source.index);
+    auto opened =
+        freetype::open_face(library, face, source.bytes(), source.index, source.allocator());
     if (opened.is_err())
         return Err(opened.unwrap_err());
     auto name = String::make(string_view(face->family_name ? face->family_name : "Unknown"));
@@ -135,10 +139,11 @@ auto source_bold(const SourceData &source) -> bool {
            weight >= fc::FC_WEIGHT_BOLD;
 }
 auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
-    return freetype::axes(source.bytes(), source.index);
+    return freetype::axes(source.bytes(), source.index, source.allocator());
 }
 auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits limits,
                 slice<FontVariation> variations) -> Result<empty, TextError> {
-    return face.initialize(source.bytes(), source.index, size, limits, variations);
+    return face.initialize(source.bytes(), source.index, size, limits, variations,
+                           source.allocator());
 }
 } // namespace vectext::fontconfig

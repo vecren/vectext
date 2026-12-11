@@ -6,10 +6,92 @@ import :ffi.harfbuzz;
 import :platform.colr;
 import :platform.common;
 import vectext.ffi.freetype;
+import rstd.sys.libc;
 using namespace rstd::prelude;
 namespace vectext::freetype {
 namespace ft = ffi::freetype;
 namespace hb = ffi::harfbuzz;
+class Library {
+    using Layout = rstd::alloc::Layout;
+    struct alignas(rstd::sys::libc::max_align_t) Block {
+        Layout layout;
+    };
+
+    TextAllocator allocator_;
+    ft::FT_MemoryRec_ memory_{this, allocate, release, reallocate};
+    ft::CustomLibrary native_;
+
+    static auto block_layout(long bytes) noexcept -> Option<Layout> {
+        if (bytes <= 0)
+            return None();
+        auto size = usize(static_cast<rstd::size_t>(bytes)).checked_add(usize(sizeof(Block)));
+        return size ? Layout::from_size_align(*size, usize(alignof(Block))) : None();
+    }
+
+    static auto block(void *payload) noexcept -> Block * {
+        return reinterpret_cast<Block *>(static_cast<char *>(payload) - sizeof(Block));
+    }
+
+    static auto payload(void *storage, Layout layout) noexcept -> void * {
+        return rstd::construct_at(static_cast<Block *>(storage), Block{layout}) + 1;
+    }
+
+    static auto allocator(ft::FT_Memory memory) noexcept -> const TextAllocator & {
+        return static_cast<const Library *>(memory->user)->allocator_;
+    }
+
+    static auto allocate(ft::FT_Memory memory, long bytes) noexcept -> void * {
+        auto layout = block_layout(bytes);
+        if (!layout)
+            return nullptr;
+        auto allocation = allocator(memory).allocate(*layout);
+        return allocation ? payload(allocation->pointer, *layout) : nullptr;
+    }
+
+    static void release(ft::FT_Memory memory, void *address) noexcept {
+        if (address) {
+            auto *storage = block(address);
+            allocator(memory).deallocate(storage, storage->layout);
+        }
+    }
+
+    static auto reallocate(ft::FT_Memory memory, long, long bytes, void *address) noexcept
+        -> void * {
+        if (bytes == 0) {
+            release(memory, address);
+            return nullptr;
+        }
+        if (!address)
+            return allocate(memory, bytes);
+        auto layout = block_layout(bytes);
+        if (!layout)
+            return nullptr;
+        auto *storage = block(address);
+        auto old = storage->layout;
+        const auto &owner = allocator(memory);
+        auto allocation = layout->size() >= old.size() ? owner.grow(storage, old, *layout)
+                                                       : owner.shrink(storage, old, *layout);
+        return allocation ? payload(allocation->pointer, *layout) : nullptr;
+    }
+
+  public:
+    Library() = default;
+    Library(const Library &) = delete;
+    auto operator=(const Library &) -> Library & = delete;
+
+    auto initialize(const TextAllocator &allocator) -> bool {
+        if (native_)
+            return true;
+        allocator_ = allocator.clone();
+        if (ft::FT_New_Library(&memory_, native_.put()))
+            return false;
+        ft::FT_Add_Default_Modules(native_.get());
+        ft::FT_Set_Default_Properties(native_.get());
+        return true;
+    }
+
+    auto get() const -> ft::FT_Library { return native_.get(); }
+};
 struct VariationDescription {
     ft::FT_Library library;
     ft::FT_MM_Var *data{};
@@ -34,9 +116,9 @@ struct VariationDescription {
     }
 };
 
-auto open_face(ft::Library &library, ft::Face &face, slice<u8> bytes, Index index)
-    -> Result<empty, TextError> {
-    if (ft::FT_Init_FreeType(library.put()) ||
+auto open_face(Library &library, ft::Face &face, slice<u8> bytes, Index index,
+               const TextAllocator &allocator) -> Result<empty, TextError> {
+    if (!library.initialize(allocator) ||
         ft::FT_New_Memory_Face(library.get(),
                                reinterpret_cast<const unsigned char *>(bytes.as_raw_ptr()),
                                bytes.len().to_primitive(), index, face.put()) ||
@@ -46,10 +128,11 @@ auto open_face(ft::Library &library, ft::Face &face, slice<u8> bytes, Index inde
     return Ok(empty{});
 }
 
-auto axes(slice<u8> bytes, Index index) -> Result<Vec<FontAxis>, TextError> {
-    ft::Library library;
+auto axes(slice<u8> bytes, Index index, const TextAllocator &allocator)
+    -> Result<Vec<FontAxis>, TextError> {
+    Library library;
     ft::Face face;
-    auto opened = open_face(library, face, bytes, index);
+    auto opened = open_face(library, face, bytes, index, allocator);
     if (opened.is_err())
         return Err(opened.unwrap_err());
     Vec<FontAxis> result;
@@ -180,7 +263,7 @@ auto resize_strike(ColorGlyphBitmap bitmap, Scalar ratio, Scalar phase, TextLimi
 }
 
 struct Face {
-    ft::Library library;
+    Library library;
     ft::Face face;
     Scalar size{}, ascent{}, descent{}, height{};
     TextLimits limits;
@@ -195,10 +278,11 @@ struct Face {
     rstd::collections::HashTable<ColorGlyph> color_glyphs;
     bool color_capable{}, scalable{};
     auto initialize(slice<u8> bytes, Index index, Scalar pixel_size, TextLimits budget,
-                    slice<FontVariation> variations) -> Result<empty, TextError> {
+                    slice<FontVariation> variations, const TextAllocator &allocator)
+        -> Result<empty, TextError> {
         size = pixel_size;
         limits = budget;
-        auto opened = open_face(library, face, bytes, index);
+        auto opened = open_face(library, face, bytes, index, allocator);
         if (opened.is_err())
             return opened;
         color_capable = ft::has_color(face.get());

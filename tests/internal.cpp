@@ -68,6 +68,35 @@ TEST(VectextInternal, FontconfigSortsOnlyOnFallback) {
     EXPECT_TRUE(bool(explicit_match->fallback));
 }
 
+TEST(VectextFreeType, NativeAllocationsFollowSourceAllocator) {
+    using namespace rstd::literals;
+    auto tracker =
+        rstd::alloc::SharedTrackingAllocator<rstd::alloc::VirtualMemoryAllocator>::make();
+    auto allocator = TextAllocator::make(tracker.clone());
+    auto source_path = rstd::path::PathBuf::from(__FILE__ ""_str);
+    auto path = rstd::path::PathBuf::from(source_path.as_path().parent().unwrap());
+    path.push(rstd::path::PathBuf::from("data/DejaVuFaces.ttc"_str).as_path());
+
+    {
+        auto file = platform::FontFile::open(path.as_path().to_str().unwrap(), 1,
+                                             TextLimits{}.font_bytes, allocator)
+                        .unwrap();
+        auto before_parse = tracker.snapshot();
+        auto source = platform::parse_file_source(file.clone(), 0).unwrap();
+        EXPECT_TRUE(tracker.snapshot().allocations > before_parse.allocations);
+        EXPECT_EQ(tracker.snapshot().live_bytes, before_parse.live_bytes);
+
+        {
+            platform::Face face;
+            ASSERT_TRUE(platform::initialize(face, source, 16, {}, {}).is_ok());
+            EXPECT_TRUE(tracker.snapshot().live_bytes > before_parse.live_bytes);
+            EXPECT_TRUE(face.measure(face.glyph('A')).is_ok());
+        }
+        EXPECT_EQ(tracker.snapshot().live_bytes, before_parse.live_bytes);
+    }
+    EXPECT_EQ(tracker.snapshot().live_bytes, u64());
+}
+
 TEST(VectextInternal, FontconfigSharesMappedCollectionFaces) {
     using namespace rstd::literals;
     auto source_path = rstd::path::PathBuf::from(__FILE__ ""_str);

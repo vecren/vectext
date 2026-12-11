@@ -2,6 +2,8 @@ module;
 #include <climits>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_MODULE_H
+#include FT_SYSTEM_H
 #include FT_COLOR_H
 #include FT_OUTLINE_H
 #include FT_MULTIPLE_MASTERS_H
@@ -33,9 +35,11 @@ export module vectext.ffi.freetype;
 import vectext.ffi.owner;
 
 export namespace vectext::ffi::freetype {
+using ::FT_Add_Default_Modules;
 using ::FT_Bitmap;
 using ::FT_Done_Face;
 using ::FT_Done_FreeType;
+using ::FT_Done_Library;
 using ::FT_ENCODING_UNICODE;
 using ::FT_F26Dot6;
 using ::FT_Face;
@@ -46,6 +50,9 @@ using ::FT_Init_FreeType;
 using ::FT_Library;
 using ::FT_Load_Glyph;
 using ::FT_Load_Sfnt_Table;
+using ::FT_Memory;
+using ::FT_MemoryRec_;
+using ::FT_New_Library;
 using ::FT_New_Memory_Face;
 using ::FT_Outline_Decompose;
 using ::FT_Outline_Funcs;
@@ -58,6 +65,7 @@ using ::FT_RENDER_MODE_NORMAL;
 using ::FT_Select_Charmap;
 using ::FT_Select_Size;
 using ::FT_Set_Char_Size;
+using ::FT_Set_Default_Properties;
 using ::FT_Set_Transform;
 inline constexpr auto FT_LOAD_BITMAP_METRICS_ONLY =
     vectext_freetype_constants::k_FT_LOAD_BITMAP_METRICS_ONLY;
@@ -85,6 +93,7 @@ using ::FT_OpaquePaint;
 using ::FT_UInt;
 using ::FT_Vector;
 using Library = Owner<FT_LibraryRec_, FT_Done_FreeType>;
+using CustomLibrary = Owner<FT_LibraryRec_, FT_Done_Library>;
 using Face = Owner<FT_FaceRec_, FT_Done_Face>;
 using ::FT_Done_MM_Var;
 using ::FT_Fixed;
