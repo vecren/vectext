@@ -14,7 +14,7 @@ import :font;
 import :layout;
 import :platform.common;
 import :types;
-#if defined(VECTEXT_HB_RASTER)
+#if defined(VECTEXT_HB_RASTER) && !defined(VECTEXT_STATIC_HARFBUZZ_RASTER)
 import rstd.dlopn;
 #endif
 
@@ -38,12 +38,19 @@ namespace {
     X(hb_raster_image_get_buffer)
 
 struct RasterApi {
+#if !defined(VECTEXT_STATIC_HARFBUZZ_RASTER)
     rstd::dlopn::Library library;
+#endif
 #define DECLARE(name) decltype(&::name) name{};
     RASTER_FUNCTIONS(DECLARE)
 #undef DECLARE
 
     static auto load() -> Option<RasterApi> {
+#if defined(VECTEXT_STATIC_HARFBUZZ_RASTER)
+#define LINK(name) &::name,
+        return Some(RasterApi{RASTER_FUNCTIONS(LINK)});
+#undef LINK
+#else
         if (!hb_version_atleast(15, 0, 0))
             return None();
         auto opened =
@@ -59,6 +66,7 @@ struct RasterApi {
         RASTER_FUNCTIONS(LOAD)
 #undef LOAD
         return Some(rstd::move(api));
+#endif
     }
 };
 #undef RASTER_FUNCTIONS

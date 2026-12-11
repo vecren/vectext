@@ -17,27 +17,24 @@ sources = ["src/layout/android_shaping.cpp", "src/platform/android_font.cpp"]
 exceptions = false
 rtti = false
 
+[features.vendored]
+default = false
+
 [dependencies]
+harfbuzz = { version = "15.0.0", condition = 'target.os != "android" && (feature.vendored || target.os == "macos" || target.os == "windows")' }
 liunicode = { version = "0.1.0" }
 rstd-std = { version = "0.1.5", pub = true }
-rstd-dlopn = { version = "0.1.11", condition = 'target.os == "linux"' }
+rstd-dlopn = { version = "0.1.11", condition = 'target.os == "linux" && !feature.vendored' }
 
 [external-dependencies.pkg-config]
 fontconfig = { module = "fontconfig", version = ">= 2.14", pub = true, condition = 'target.os != "macos" && target.os != "windows" && target.os != "android"' }
 freetype = { module = "freetype2", version = ">= 24.3", pub = true, condition = 'target.os != "macos" && target.os != "windows" && target.os != "android"' }
-harfbuzz = { module = "harfbuzz", version = ">= 2.3", condition = 'target.os != "macos" && target.os != "windows" && target.os != "android"' }
+harfbuzz = { module = "harfbuzz", version = ">= 2.3", condition = '!feature.vendored && target.os != "macos" && target.os != "windows" && target.os != "android"' }
 
-[external-sources.harfbuzz]
-git = "https://github.com/harfbuzz/harfbuzz.git"
-commit = "35f656a1a2bab548ea7f54a6dd3fba2b09680d14"
-
-[external-dependencies.cmake.harfbuzz]
-package = "harfbuzz"
-source = "harfbuzz"
-adapter = "cmake/harfbuzz.cmake"
-condition = 'target.os == "macos" || target.os == "windows"'
-targets = [{ name = "harfbuzz::harfbuzz" }]
-cache = { BUILD_SHARED_LIBS = false, CMAKE_POSITION_INDEPENDENT_CODE = true, HB_HAVE_CORETEXT = false, HB_BUILD_SUBSET = false, HB_BUILD_RASTER = false, HB_BUILD_VECTOR = false, HB_BUILD_GPU = false }
+[[when]]
+condition = 'target.os == "linux" && feature.vendored'
+[when.usage]
+private-definitions = ["VECTEXT_STATIC_HARFBUZZ_RASTER"]
 
 [[when]]
 condition = 'target.os == "android"'
