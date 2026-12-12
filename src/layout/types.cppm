@@ -354,6 +354,7 @@ struct TextFormat {
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
     GlyphHinting hinting{GlyphHinting::Default};
     Option<Scalar> tab_stop_distance;
+    auto operator==(const TextFormat &) const -> bool = default;
     auto valid() const -> bool {
         return finite(size) && size >= 0 && finite(line_spacing) && line_spacing >= 0 &&
                finite(character_spacing) && spacing.valid() &&
