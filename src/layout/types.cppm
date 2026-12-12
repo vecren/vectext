@@ -6,6 +6,12 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vectext::detail {
+inline auto valid_font_weight(Option<unsigned> weight) -> bool {
+    return !weight || (*weight >= 1 && *weight <= 1000);
+}
+inline auto requested_weight(Option<unsigned> weight, bool bold) -> Option<unsigned> {
+    return weight || !bold ? weight : Some(700u);
+}
 inline auto valid_tab_stop_distance(Option<Scalar> value) -> bool {
     return !value || (finite(*value) && *value >= 1.0 / 64 && *value <= 1048576);
 }
@@ -91,12 +97,18 @@ enum class InvalidText { Reject, Replace };
 struct TextFontStyle {
     bool bold{}, italic{};
     Option<Scalar> size{};
+    Option<unsigned> weight{};
+    auto requested_weight() const -> Option<unsigned> {
+        return detail::requested_weight(weight, bold);
+    }
+    auto resolved_weight() const -> unsigned { return requested_weight().unwrap_or(400u); }
     auto operator==(const TextFontStyle &) const -> bool = default;
 };
 struct TextFontSpan {
     TextRange range;
     Option<bool> bold, italic;
     Option<Scalar> size{}; // Absolute logical pixels; absent keeps the inherited size.
+    Option<unsigned> weight{};
     auto operator==(const TextFontSpan &) const -> bool = default;
 };
 class TextFontSpans {
@@ -141,10 +153,17 @@ class TextFontSpans {
                 last = middle;
             else if (byte >= span.range.end)
                 first = middle + usize(1);
-            else
-                return {span.bold.is_some() ? *span.bold : inherited.bold,
-                        span.italic.is_some() ? *span.italic : inherited.italic,
-                        span.size.is_some() ? span.size : inherited.size};
+            else {
+                if (span.weight || span.bold.is_some()) {
+                    inherited.weight = span.weight;
+                    inherited.bold = !span.weight && *span.bold;
+                }
+                if (span.italic)
+                    inherited.italic = *span.italic;
+                if (span.size)
+                    inherited.size = span.size;
+                return inherited;
+            }
         }
         return inherited;
     }
@@ -331,6 +350,12 @@ struct TextRequest {
     // Fixed logical-pixel interval for TextTabs::Stops. Unset uses the primary font's space
     // advance.
     Option<Scalar> tab_stop_distance;
+    // OpenType weight (1..1000) overrides bold. An unset regular style keeps the source default.
+    Option<unsigned> weight{};
+    auto requested_weight() const -> Option<unsigned> {
+        return detail::requested_weight(weight, bold);
+    }
+    auto resolved_weight() const -> unsigned { return requested_weight().unwrap_or(400u); }
 };
 struct TextFormat {
     ref<str> family{"sans"_str}, language{"und"_str};
@@ -354,11 +379,17 @@ struct TextFormat {
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
     GlyphHinting hinting{GlyphHinting::Default};
     Option<Scalar> tab_stop_distance;
+    Option<unsigned> weight{};
+    auto requested_weight() const -> Option<unsigned> {
+        return detail::requested_weight(weight, bold);
+    }
+    auto resolved_weight() const -> unsigned { return requested_weight().unwrap_or(400u); }
     auto operator==(const TextFormat &) const -> bool = default;
     auto valid() const -> bool {
         return finite(size) && size >= 0 && finite(line_spacing) && line_spacing >= 0 &&
                finite(character_spacing) && spacing.valid() &&
                detail::valid_tab_stop_distance(tab_stop_distance) &&
+               detail::valid_font_weight(weight) &&
                (whitespace >= TextWhitespace::Preserve && whitespace <= TextWhitespace::TrimWrap) &&
                (line_metrics >= TextLineMetrics::AllFonts &&
                 line_metrics <= TextLineMetrics::PrimaryFont) &&

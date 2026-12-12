@@ -34,10 +34,27 @@ struct SourceData {
     Pattern pattern;
     Index index{};
     String name, family;
-    bool bold{}, italic{};
+    bool italic{};
+    Vec<dw::DWRITE_FONT_AXIS_VALUE> axes;
 };
-auto source_bold(const SourceData &source) -> bool {
-    return source.bold || (source.pattern->GetSimulations() & dw::DWRITE_FONT_SIMULATIONS_BOLD);
+auto source_weight(const SourceData &source) -> unsigned {
+    const auto weight = unsigned(source.pattern->GetWeight());
+    if (source.pattern->GetSimulations() & dw::DWRITE_FONT_SIMULATIONS_BOLD)
+        return rstd::cmp::max(weight, 700u);
+    return weight;
+}
+auto axis_values(const Pattern &font) -> Result<Vec<dw::DWRITE_FONT_AXIS_VALUE>, TextError> {
+    Vec<dw::DWRITE_FONT_AXIS_VALUE> values;
+    dw::Owned<dw::IDWriteFontFace5> variable;
+    if (dw::query(font.get(), variable) < 0 || !variable->HasVariations())
+        return Ok(rstd::move(values));
+    const auto count = variable->GetFontAxisValueCount();
+    if (count > 4096)
+        return Err(TextError::Limit);
+    values.resize(usize(count), {});
+    if (variable->GetFontAxisValues(values.as_mut_slice().as_raw_ptr(), count) < 0)
+        return Err(TextError::Font);
+    return Ok(rstd::move(values));
 }
 auto source_bytes(const SourceData &source) -> Serial {
     return source.memory ? source.memory->bytes.len().to_primitive() : 0;
@@ -102,14 +119,18 @@ auto source_metadata(SourceData &source) -> Result<empty, TextError> {
         return Err(style.unwrap_err());
     source.name.push_ascii(' ');
     source.name.push_str(style->as_str());
-    source.bold = source.pattern->GetWeight() >= dw::DWRITE_FONT_WEIGHT_BOLD;
+    auto axes = axis_values(source.pattern);
+    if (axes.is_err())
+        return Err(axes.unwrap_err());
+    source.axes = rstd::move(axes).unwrap();
     source.italic = source.pattern->GetStyle() != dw::DWRITE_FONT_STYLE_NORMAL;
     source.index = source.pattern->GetIndex();
     return Ok(empty{});
 }
 struct CachedMatch {
     String family, language;
-    bool bold{}, italic{};
+    unsigned weight{};
+    bool italic{};
     Index codepoint{};
     Pattern pattern;
     Scalar scale{1};
@@ -173,6 +194,13 @@ auto parse_source(Config &config, TextBuffer<u8> bytes, Index index, ref<str>)
     return Ok(rstd::move(result));
 }
 auto same(Pattern const &a, Pattern const &b) -> bool {
+    if (a.get() == b.get())
+        return true;
+    if (a->GetSimulations() != b->GetSimulations())
+        return false;
+    dw::Owned<dw::IDWriteFontFace5> face;
+    if (dw::query(a.get(), face) >= 0)
+        return face->Equals(b.get());
     dw::Owned<dw::IDWriteFontFaceReference> left, right;
     return a->GetFontFaceReference(left.put()) >= 0 && b->GetFontFaceReference(right.put()) >= 0 &&
            left->Equals(right.get());
@@ -234,13 +262,15 @@ struct Match {
     Scalar scale{1};
 };
 auto system_match(Config &config, TextRequest request, Index cp) -> Result<Match, TextError> {
+    const auto requested = request.resolved_weight();
     for (auto &entry : config.matches)
         if (entry.family.as_str() == request.family &&
-            entry.language.as_str() == request.language && entry.bold == request.bold &&
+            entry.language.as_str() == request.language && entry.weight == requested &&
             entry.italic == request.italic && entry.codepoint == cp)
             return Ok(Match{dw::retain(entry.pattern.get()), entry.scale});
     auto family = wide(generic_family(request.family));
-    auto weight = request.bold ? dw::DWRITE_FONT_WEIGHT_BOLD : dw::DWRITE_FONT_WEIGHT_NORMAL;
+    // DirectWrite's legacy matching API caps the numeric weight at 999.
+    auto weight = static_cast<dw::DWRITE_FONT_WEIGHT>(rstd::cmp::min(requested, 999u));
     auto style = request.italic ? dw::DWRITE_FONT_STYLE_ITALIC : dw::DWRITE_FONT_STYLE_NORMAL;
     dw::Owned<dw::IDWriteFont> font;
     float scale = 1;
@@ -276,7 +306,7 @@ auto system_match(Config &config, TextRequest request, Index cp) -> Result<Match
     if (config.matches.len() >= usize(64))
         config.matches.remove(usize());
     config.matches.push(CachedMatch{String::make(request.family), String::make(request.language),
-                                    request.bold, request.italic, cp, dw::retain(pattern.get()),
+                                    requested, request.italic, cp, dw::retain(pattern.get()),
                                     scale});
     return Ok(Match{rstd::move(pattern), scale});
 }
@@ -340,16 +370,10 @@ struct Face {
     }
     auto current_variations() -> Result<Vec<FontVariation>, TextError> {
         Vec<FontVariation> result;
-        dw::Owned<dw::IDWriteFontFace5> variable;
-        if (dw::query(font.get(), variable) < 0 || !variable->HasVariations())
-            return Ok(rstd::move(result));
-        const auto count = variable->GetFontAxisValueCount();
-        if (count > 4096)
-            return Err(TextError::Limit);
-        Vec<dw::DWRITE_FONT_AXIS_VALUE> values;
-        values.resize(usize(count), {});
-        if (variable->GetFontAxisValues(values.as_mut_slice().as_raw_ptr(), count) < 0)
-            return Err(TextError::Font);
+        auto selected = axis_values(font);
+        if (selected.is_err())
+            return Err(selected.unwrap_err());
+        auto values = rstd::move(selected).unwrap();
         result.reserve(values.len());
         for (auto coordinate : values)
             result.push({__builtin_bswap32(Index(coordinate.axisTag)), coordinate.value});
@@ -484,17 +508,15 @@ auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
     if (count > 4096)
         return Err(TextError::Limit);
     Vec<dw::DWRITE_FONT_AXIS_RANGE> ranges;
-    Vec<dw::DWRITE_FONT_AXIS_VALUE> defaults;
     ranges.resize(usize(count), dw::DWRITE_FONT_AXIS_RANGE{});
-    defaults.resize(usize(count), dw::DWRITE_FONT_AXIS_VALUE{});
-    if (resource->GetFontAxisRanges(ranges.as_mut_slice().as_raw_ptr(), count) < 0 ||
-        resource->GetDefaultFontAxisValues(defaults.as_mut_slice().as_raw_ptr(), count) < 0)
+    if (source.axes.len() != usize(count) ||
+        resource->GetFontAxisRanges(ranges.as_mut_slice().as_raw_ptr(), count) < 0)
         return Err(TextError::Font);
     for (unsigned i{}; i < count; ++i) {
         if (!(resource->GetFontAxisAttributes(i) & dw::DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE))
             continue;
         auto range = ranges[usize(i)];
-        auto value = defaults[usize(i)];
+        auto value = source.axes[usize(i)];
         if (range.axisTag != value.axisTag)
             return Err(TextError::Font);
         result.push(
@@ -507,22 +529,41 @@ auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits li
     face.context = Some(source.context->clone());
     if (source.loader.is_some())
         face.loader = Some(source.loader->clone());
-    if (variations.is_empty()) {
+    auto simulations = source.pattern->GetSimulations();
+    const bool simulated_bold = simulations & dw::DWRITE_FONT_SIMULATIONS_BOLD;
+    if (variations.is_empty() && (!simulated_bold || source.axes.is_empty())) {
         face.font = dw::retain(source.pattern.get());
     } else {
         auto loaded = font_resource(source);
         if (loaded.is_err())
             return Err(loaded.unwrap_err());
         auto resource = rstd::move(loaded).unwrap();
-        Vec<dw::DWRITE_FONT_AXIS_VALUE> values;
-        values.reserve(variations.len());
-        for (auto coordinate : variations)
-            values.push({static_cast<dw::DWRITE_FONT_AXIS_TAG>(__builtin_bswap32(coordinate.tag)),
-                         static_cast<float>(coordinate.value)});
+        auto values = Vec<dw::DWRITE_FONT_AXIS_VALUE>::from(source.axes.as_slice());
+        // A selected weight equal to the requested value is absent from normalized variations.
+        if (simulated_bold) {
+            if (values.len() != usize(resource->GetFontAxisCount()))
+                return Err(TextError::Font);
+            for (usize i{}; i < values.len(); ++i) {
+                if (__builtin_bswap32(Index(values[i].axisTag)) ==
+                        font_axis_tag('w', 'g', 'h', 't') &&
+                    (resource->GetFontAxisAttributes(static_cast<unsigned>(i.to_primitive())) &
+                     dw::DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE)) {
+                    simulations = static_cast<dw::DWRITE_FONT_SIMULATIONS>(
+                        unsigned(simulations) & ~unsigned(dw::DWRITE_FONT_SIMULATIONS_BOLD));
+                    break;
+                }
+            }
+        }
+        for (auto coordinate : variations) {
+            auto tag = static_cast<dw::DWRITE_FONT_AXIS_TAG>(__builtin_bswap32(coordinate.tag));
+            for (auto &axis : values)
+                if (axis.axisTag == tag)
+                    axis.value = static_cast<float>(coordinate.value);
+        }
         dw::Owned<dw::IDWriteFontFace5> instance;
-        if (resource->CreateFontFace(
-                source.pattern->GetSimulations(), values.as_slice().as_raw_ptr(),
-                static_cast<unsigned>(values.len().to_primitive()), instance.put()) < 0)
+        if (resource->CreateFontFace(simulations, values.as_slice().as_raw_ptr(),
+                                     static_cast<unsigned>(values.len().to_primitive()),
+                                     instance.put()) < 0)
             return Err(TextError::Font);
         face.font = dw::retain(static_cast<dw::IDWriteFontFace3 *>(instance.get()));
     }

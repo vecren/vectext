@@ -4,8 +4,8 @@ module vectext;
 import :font.raster;
 import :layout.build;
 import :font.synthesis;
-#if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
 import :font.collection.common;
+#if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
 import :font.collection.fontconfig;
 #endif
 #if !__is_target_os(macos) && !__is_target_os(windows)
@@ -15,6 +15,16 @@ import :platform.freetype;
 import rstd.test;
 using namespace vectext;
 using namespace rstd::prelude;
+
+TEST(VectextInternal, PrivateWeightMatchingOrder) {
+    EXPECT_LT(weight_rank(300, 100), weight_rank(300, 350));
+    EXPECT_LT(weight_rank(400, 500), weight_rank(400, 399));
+    EXPECT_LT(weight_rank(450, 500), weight_rank(450, 400));
+    EXPECT_LT(weight_rank(500, 400), weight_rank(500, 600));
+    EXPECT_LT(weight_rank(501, 600), weight_rank(501, 500));
+    EXPECT_LT(weight_rank(700, 900), weight_rank(700, 600));
+}
+
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
 TEST(VectextInternal, FontconfigSortsOnlyOnFallback) {
     using namespace rstd::literals;

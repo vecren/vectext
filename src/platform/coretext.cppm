@@ -45,7 +45,7 @@ struct SourceData {
     TextBuffer<u8> bytes;
     Index index{};
     String name, family;
-    unsigned traits{};
+    unsigned traits{}, weight{};
     Owned<cf::CFDataRef> data;
     Pattern pattern;
 };
@@ -58,6 +58,15 @@ auto source_metadata(SourceData &source) -> Result<empty, TextError> {
     source.name = string(name.get());
     source.family = string(family.get());
     source.traits = ct::CTFontGetSymbolicTraits(font.get());
+    source.weight = source.traits & ct::kCTFontBoldTrait ? 700 : 400;
+    Owned<cf::CFDataRef> os2(ct::CTFontCopyTable(font.get(), font_axis_tag('O', 'S', '/', '2'),
+                                                 ct::kCTFontTableOptionNoOptions));
+    if (os2 && cf::CFDataGetLength(os2.get()) >= 6) {
+        const auto *bytes = cf::CFDataGetBytePtr(os2.get());
+        const unsigned weight = (unsigned(bytes[4]) << 8) | bytes[5];
+        if (weight >= 1 && weight <= 1000)
+            source.weight = weight;
+    }
     return Ok(empty{});
 }
 struct Config;
@@ -86,7 +95,8 @@ auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str>)
 }
 struct CachedMatch {
     String family, language;
-    bool bold{}, italic{};
+    unsigned weight{};
+    bool italic{};
     Vec<Pattern> patterns;
 };
 struct Config {
@@ -107,10 +117,19 @@ auto generic_family(ref<str> family) -> ref<str> {
         return "Menlo"_str;
     return family;
 }
+constexpr auto weight_trait(unsigned weight) -> double {
+    // Interpolate the NSFontWeight stops for CoreText's normalized trait.
+    constexpr double stops[]{-1, -.8, -.6, -.4, 0, .23, .30, .40, .56, .62, 1};
+    const auto index = weight / 100;
+    if (index >= 10)
+        return stops[10];
+    return stops[index] + (stops[index + 1] - stops[index]) * (weight % 100) / 100;
+}
 auto system_patterns(Config &config, TextRequest request) -> Result<Vec<Pattern>, TextError> {
+    const auto requested = request.resolved_weight();
     for (auto &cached : config.matches) {
         if (cached.family.as_str() != request.family ||
-            cached.language.as_str() != request.language || cached.bold != request.bold ||
+            cached.language.as_str() != request.language || cached.weight != requested ||
             cached.italic != request.italic)
             continue;
         Vec<Pattern> result;
@@ -119,15 +138,18 @@ auto system_patterns(Config &config, TextRequest request) -> Result<Vec<Pattern>
         return Ok(rstd::move(result));
     }
     auto family = cf_string(generic_family(request.family));
-    int traits =
-        (request.bold ? ct::kCTFontBoldTrait : 0) | (request.italic ? ct::kCTFontItalicTrait : 0);
-    Owned<cf::CFNumberRef> number(
-        cf::CFNumberCreate(cf::kCFAllocatorDefault, cf::kCFNumberSInt32Type, &traits));
-    if (!family || !number)
+    const auto weight = weight_trait(requested);
+    const double slant = request.italic ? .07 : 0;
+    Owned<cf::CFNumberRef> weight_value(
+        cf::CFNumberCreate(cf::kCFAllocatorDefault, cf::kCFNumberDoubleType, &weight));
+    Owned<cf::CFNumberRef> slant_value(
+        cf::CFNumberCreate(cf::kCFAllocatorDefault, cf::kCFNumberDoubleType, &slant));
+    if (!family || !weight_value || !slant_value)
         return Err(TextError::Font);
-    const void *trait_keys[]{ct::kCTFontSymbolicTrait}, *trait_values[]{number.get()};
+    const void *trait_keys[]{ct::kCTFontWeightTrait, ct::kCTFontSlantTrait},
+        *trait_values[]{weight_value.get(), slant_value.get()};
     Owned<cf::CFDictionaryRef> trait_dict(cf::CFDictionaryCreate(
-        cf::kCFAllocatorDefault, trait_keys, trait_values, 1, &cf::kCFTypeDictionaryKeyCallBacks,
+        cf::kCFAllocatorDefault, trait_keys, trait_values, 2, &cf::kCFTypeDictionaryKeyCallBacks,
         &cf::kCFTypeDictionaryValueCallBacks));
     const void *keys[]{ct::kCTFontFamilyNameAttribute, ct::kCTFontTraitsAttribute},
         *values[]{family.get(), trait_dict.get()};
@@ -181,7 +203,7 @@ auto system_patterns(Config &config, TextRequest request) -> Result<Vec<Pattern>
     if (config.matches.len() >= usize(64))
         config.matches.remove(usize());
     config.matches.push(CachedMatch{String::make(request.family), String::make(request.language),
-                                    request.bold, request.italic, rstd::move(patterns)});
+                                    requested, request.italic, rstd::move(patterns)});
     return Ok(rstd::move(result));
 }
 struct Face {
@@ -362,7 +384,7 @@ struct Face {
     }
 };
 auto source_bytes(const SourceData &source) -> Serial { return source.bytes.len().to_primitive(); }
-auto source_bold(const SourceData &source) -> bool { return source.traits & ct::kCTFontBoldTrait; }
+auto source_weight(const SourceData &source) -> unsigned { return source.weight; }
 auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
     NativeFont font(ct::CTFontCreateWithFontDescriptor(source.pattern.get(), 16, nullptr));
     if (!font)

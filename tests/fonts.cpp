@@ -139,6 +139,126 @@ TEST(VectextFonts, PrimaryLineMetricsStillIncludeInlineObjectExtents) {
     EXPECT_GE(layout.lines()[usize()].logical.height, 100.);
 }
 
+TEST(VectextFonts, WeightValidationAndInheritance) {
+    auto service = fixed_service();
+    for (unsigned weight : {0u, 1001u}) {
+        TextRequest request{.text = "x"_str, .weight = Some(weight)};
+        EXPECT_EQ(service.layout(request).unwrap_err(), TextError::InvalidValue);
+        TextFontSpan span{.range = {0, 1}, .weight = Some(weight)};
+        EXPECT_EQ(TextFontSpans::create(request.text,
+                                        slice<TextFontSpan>::from_raw_parts(&span, usize(1)))
+                      .unwrap_err(),
+                  TextError::InvalidValue);
+    }
+    TextFontSpan input[]{{.range = {0, 1}, .italic = Some(true)},
+                         {.range = {1, 2}, .bold = Some(true)},
+                         {.range = {2, 3}, .bold = Some(false)},
+                         {.range = {3, 4}, .bold = Some(true), .weight = Some(325u)}};
+    auto spans =
+        TextFontSpans::create("abcd"_str, slice<TextFontSpan>::from_raw_parts(input, usize(4)))
+            .unwrap();
+    TextFontStyle base{.weight = Some(550u)};
+    EXPECT_TRUE(spans.style(0, base).italic);
+    EXPECT_EQ(spans.style(0, base).resolved_weight(), 550u);
+    EXPECT_EQ(spans.style(1, base).resolved_weight(), 700u);
+    EXPECT_EQ(spans.style(2, base).resolved_weight(), 400u);
+    EXPECT_EQ(spans.style(3, base).resolved_weight(), 325u);
+}
+
+TEST(VectextFonts, StaticWeightMatchingAndFallback) {
+    auto collection = fixed_collection();
+    auto bytes = font_data("NotoSansCJK-subset.ttf"_str);
+    auto cjk = collection.register_font(bytes.as_slice()).unwrap();
+    SystemTextService service(collection);
+    TextRequest request{.text = "A"_str, .family = "DejaVu Sans"_str};
+    for (bool fallback : {false, true}) {
+        if (fallback)
+            request.source = Some(cjk);
+        auto face = [&](unsigned weight) {
+            request.weight = Some(weight);
+            auto layout = service.layout(request).unwrap();
+            EXPECT_EQ(layout.missing_glyphs(), 0u);
+            return layout.fonts()[usize(layout.glyphs()[usize()].font)].id();
+        };
+        auto regular = face(400);
+        auto bold = face(700);
+        EXPECT_NE(regular, bold);
+        EXPECT_EQ(face(500), regular);
+        EXPECT_EQ(face(600), bold);
+        EXPECT_EQ(face(400), regular);
+    }
+}
+
+TEST(VectextFonts, WeightAxisAndExplicitVariations) {
+    auto collection = FontCollection::create({.system_fonts = false}).unwrap();
+    auto bytes = font_data("Weight.ttf"_str);
+    auto source = collection.register_font(bytes.as_slice()).unwrap();
+    SystemTextService service(collection);
+    TextRequest request{.text = "A"_str, .size = 100, .source = Some(source)};
+    auto shape = [&](unsigned weight) {
+        request.weight = Some(weight);
+        return service.layout(request).unwrap();
+    };
+    auto natural = service.layout(request).unwrap();
+    auto normal = shape(400), medium = shape(525), strong = shape(700);
+    EXPECT_EQ(natural.fonts()[usize()].id(), shape(450).fonts()[usize()].id());
+    EXPECT_NE(natural.fonts()[usize()].id(), normal.fonts()[usize()].id());
+    EXPECT_LT(normal.logical_bounds().width, medium.logical_bounds().width);
+    EXPECT_LT(medium.logical_bounds().width, strong.logical_bounds().width);
+    auto raster_width = [](const TextLayout &layout) {
+        return layout.fonts()[usize()].rasterize(layout.glyphs()[usize()].glyph, 1).unwrap().width;
+    };
+    EXPECT_LT(raster_width(normal), raster_width(medium));
+    EXPECT_LT(raster_width(medium), raster_width(strong));
+    EXPECT_EQ(shape(1).fonts()[usize()].id(), shape(100).fonts()[usize()].id());
+    EXPECT_EQ(shape(1000).fonts()[usize()].id(), shape(900).fonts()[usize()].id());
+    request.weight = {};
+    request.bold = true;
+    EXPECT_EQ(service.layout(request).unwrap().fonts()[usize()].id(), strong.fonts()[usize()].id());
+    EXPECT_EQ(shape(525).fonts()[usize()].id(), medium.fonts()[usize()].id());
+
+    FontVariation axes[]{{font_axis_tag('w', 'd', 't', 'h'), 125},
+                         {font_axis_tag('w', 'g', 'h', 't'), 525}};
+    request.variations = slice<FontVariation>::from_raw_parts(axes, usize(1));
+    auto wide = shape(525);
+    EXPECT_GT(wide.logical_bounds().width, medium.logical_bounds().width);
+    request.variations = slice<FontVariation>::from_raw_parts(axes, usize(2));
+    EXPECT_EQ(shape(800).fonts()[usize()].id(), wide.fonts()[usize()].id());
+    axes[1].value = 901;
+    EXPECT_EQ(service.layout(request).unwrap_err(), TextError::InvalidValue);
+    axes[1] = axes[0];
+    EXPECT_EQ(service.layout(request).unwrap_err(), TextError::InvalidValue);
+}
+
+TEST(VectextFonts, WeightVariantsInOneRunAndFallback) {
+    auto collection = FontCollection::create({.system_fonts = false}).unwrap();
+    auto bytes = font_data("Weight.ttf"_str);
+    collection.add_font(bytes.as_slice()).unwrap();
+    auto cjk = font_data("NotoSansCJK-subset.ttf"_str);
+    auto source = collection.register_font(cjk.as_slice()).unwrap();
+    SystemTextService service(collection);
+    TextFontSpan spans[]{{.range = {1, 2}, .weight = Some(400u)},
+                         {.range = {2, 3}, .weight = Some(500u)},
+                         {.range = {3, 4}, .weight = Some(600u)},
+                         {.range = {4, 5}, .weight = Some(500u)}};
+    TextRequest request{.text = "AAAAA"_str, .family = "Vectext Test Weight"_str, .size = 100};
+    request.font_spans =
+        TextFontSpans::create(request.text, slice<TextFontSpan>::from_raw_parts(spans, usize(4)))
+            .unwrap();
+    for (bool fallback : {false, true}) {
+        if (fallback)
+            request.source = Some(source);
+        auto layout = service.layout(request).unwrap();
+        EXPECT_EQ(layout.missing_glyphs(), 0u);
+        auto glyphs = layout.glyphs();
+        ASSERT_EQ(glyphs.len(), usize(5));
+        EXPECT_LT(glyphs[usize(1)].advance, glyphs[usize(2)].advance);
+        EXPECT_LT(glyphs[usize(2)].advance, glyphs[usize(3)].advance);
+        EXPECT_EQ(glyphs[usize(2)].font, glyphs[usize(4)].font);
+        EXPECT_EQ(glyphs[usize(2)].advance, glyphs[usize(4)].advance);
+    }
+}
+
 TEST(VectextFonts, FontSpanOwnershipAndValidation) {
     auto text = String::make("A中文B"_str);
     TextFontSpan input[]{{{1, 4}, Some(true), {}}, {{4, 7}, Some(true), {}}};
@@ -255,6 +375,11 @@ TEST(VectextFonts, FontSpansFixedSourceSynthesisAndCache) {
     request.bold = true;
     auto bold = service.layout(request).unwrap();
     auto &a = normal.fonts()[usize()], &b = bold.fonts()[usize()];
+    request.weight = Some(500u);
+    EXPECT_EQ(service.layout(request).unwrap().fonts()[usize()].id(), a.id());
+    request.weight = Some(700u);
+    EXPECT_EQ(service.layout(request).unwrap().fonts()[usize()].id(), b.id());
+    request.weight = {};
     EXPECT_TRUE(a.id() != b.id());
     EXPECT_EQ(a.name(), b.name());
     EXPECT_TRUE(bold.glyphs()[usize()].advance > normal.glyphs()[usize()].advance);

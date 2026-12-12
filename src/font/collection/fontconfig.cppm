@@ -163,13 +163,18 @@ auto fontconfig_match(Collection &c, const TextRequest &request)
         !fc::FcPatternAddString(
             pattern.get(), fc::FC_LANG,
             reinterpret_cast<const fc::FcChar8 *>(language.as_slice().as_raw_ptr())) ||
-        !fc::FcPatternAddInteger(pattern.get(), fc::FC_WEIGHT,
-                                 request.bold ? fc::FC_WEIGHT_BOLD : fc::FC_WEIGHT_REGULAR) ||
+        !fc::FcPatternAddDouble(pattern.get(), fc::FC_WEIGHT,
+                                fc::FcWeightFromOpenTypeDouble(request.resolved_weight())) ||
         !fc::FcPatternAddInteger(pattern.get(), fc::FC_SLANT,
                                  request.italic ? fc::FC_SLANT_ITALIC : fc::FC_SLANT_ROMAN) ||
         !fc::FcPatternAddDouble(pattern.get(), fc::FC_PIXEL_SIZE, request.size) ||
         !fc::FcPatternAddBool(pattern.get(), fc::FC_SCALABLE, fc::FcTrue) ||
         !fc::FcConfigSubstitute(c.config.get(), pattern.get(), fc::FcMatchPattern))
+        return Err(TextError::Font);
+    // The default substitution otherwise prefers every static face over a variable one.
+    fc::FcBool variable{};
+    if (fc::FcPatternGetBool(pattern.get(), fc::FC_VARIABLE, 0, &variable) != fc::FcResultMatch &&
+        !fc::FcPatternAddBool(pattern.get(), fc::FC_VARIABLE, fc::FcDontCare))
         return Err(TextError::Font);
     fc::FcDefaultSubstitute(pattern.get());
     fc::FontSet memory(fc::FcFontSetCreate());
@@ -180,8 +185,17 @@ auto fontconfig_match(Collection &c, const TextRequest &request)
         if (!source->application)
             continue;
         fc::Pattern copy(fc::FcPatternDuplicate(source->data.pattern.get()));
-        if (!copy ||
-            !fc::FcPatternAddInteger(copy.get(), "vectext-source",
+        if (!copy)
+            return Err(TextError::Font);
+        // FcFreeTypeQueryFace describes only one instance of a registered font.
+        if (auto axis = source->weight_axis()) {
+            fc::FcPatternDel(copy.get(), fc::FC_WEIGHT);
+            if (!fc::FcPatternAddDouble(
+                    copy.get(), fc::FC_WEIGHT,
+                    fc::FcWeightFromOpenTypeDouble(axis_weight(*axis, request.resolved_weight()))))
+                return Err(TextError::Font);
+        }
+        if (!fc::FcPatternAddInteger(copy.get(), "vectext-source",
                                      static_cast<int>(i.to_primitive())) ||
             !fc::FcFontSetAdd(memory.get(), copy.get()))
             return Err(TextError::Font);
@@ -191,7 +205,7 @@ auto fontconfig_match(Collection &c, const TextRequest &request)
         String::make(request.family),
         String::make(request.language),
         request.size,
-        request.bold,
+        request.resolved_weight(),
         request.italic,
         Arc<fc::Pattern>::make(rstd::move(pattern)),
         rstd::move(memory),
@@ -291,7 +305,7 @@ auto load_file_source(Collection &c, ref<str> path, Index index) -> Result<Arc<S
     return Ok(retain_source(c, rstd::move(parsed).unwrap(), String(), false));
 }
 
-auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold = false,
+auto candidate_font(Collection &c, Candidate &candidate, Scalar size, Option<unsigned> weight = {},
                     slice<FontVariation> variations = {}) -> Result<Arc<Font>, TextError> {
     if (candidate.font.is_some())
         return Ok(candidate.font->clone());
@@ -321,8 +335,7 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold 
 #else
     const GlyphRasterOptions raster_defaults;
 #endif
-    auto loaded = c.font(source->clone(), size, bold && !platform::source_bold((*source)->data),
-                         variations, raster_defaults);
+    auto loaded = c.font(source->clone(), size, weight, variations, raster_defaults);
     if (loaded.is_err())
         return Err(loaded.unwrap_err());
     candidate.font = Some(rstd::move(loaded).unwrap());

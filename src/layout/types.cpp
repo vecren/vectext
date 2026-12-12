@@ -18,7 +18,9 @@ auto TextFontSpans::create(ref<str> text, slice<TextFontSpan> spans)
             usize(span.range.end) > text->len() ||
             !text->is_char_boundary(usize(span.range.start)) ||
             !text->is_char_boundary(usize(span.range.end)) ||
-            (span.bold.is_none() && span.italic.is_none() && span.size.is_none()) ||
+            (span.bold.is_none() && span.italic.is_none() && span.size.is_none() &&
+             span.weight.is_none()) ||
+            !detail::valid_font_weight(span.weight) ||
             (span.size && (!finite(*span.size) || (*span.size != 0 && *span.size < 1.0 / 64) ||
                            *span.size > 16384)))
             return Err(TextError::InvalidValue);

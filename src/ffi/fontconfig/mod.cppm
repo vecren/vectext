@@ -3,6 +3,7 @@ module;
 #include <fontconfig/fontconfig.h>
 #include <fontconfig/fcfreetype.h>
 namespace vectext_fontconfig_constants {
+inline constexpr auto k_FcDontCare = FcDontCare;
 inline constexpr auto k_FcFalse = FcFalse;
 inline constexpr auto k_FcTrue = FcTrue;
 inline constexpr auto k_FC_AUTOHINT = FC_AUTOHINT;
@@ -21,6 +22,7 @@ inline constexpr auto k_FC_SCALABLE = FC_SCALABLE;
 inline constexpr auto k_FC_SLANT = FC_SLANT;
 inline constexpr auto k_FC_SLANT_ITALIC = FC_SLANT_ITALIC;
 inline constexpr auto k_FC_SLANT_ROMAN = FC_SLANT_ROMAN;
+inline constexpr auto k_FC_VARIABLE = FC_VARIABLE;
 inline constexpr auto k_FC_WEIGHT = FC_WEIGHT;
 inline constexpr auto k_FC_WEIGHT_BOLD = FC_WEIGHT_BOLD;
 inline constexpr auto k_FC_WEIGHT_REGULAR = FC_WEIGHT_REGULAR;
@@ -41,12 +43,14 @@ inline constexpr auto k_FC_WEIGHT_REGULAR = FC_WEIGHT_REGULAR;
 #undef FC_SLANT
 #undef FC_SLANT_ITALIC
 #undef FC_SLANT_ROMAN
+#undef FC_VARIABLE
 #undef FC_WEIGHT
 #undef FC_WEIGHT_BOLD
 #undef FC_WEIGHT_REGULAR
 
 #undef FcTrue
 #undef FcFalse
+#undef FcDontCare
 export module vectext.ffi.fontconfig;
 import vectext.ffi.owner;
 
@@ -63,6 +67,7 @@ using ::FcConfigGetFonts;
 using ::FcConfigParseAndLoad;
 using ::FcConfigSubstitute;
 using ::FcDefaultSubstitute;
+inline constexpr auto FcDontCare = vectext_fontconfig_constants::k_FcDontCare;
 inline constexpr auto FcFalse = vectext_fontconfig_constants::k_FcFalse;
 using ::FcFontRenderPrepare;
 using ::FcFontSet;
@@ -80,10 +85,12 @@ using ::FcPatternAddDouble;
 using ::FcPatternAddInteger;
 using ::FcPatternAddString;
 using ::FcPatternCreate;
+using ::FcPatternDel;
 using ::FcPatternDestroy;
 using ::FcPatternDuplicate;
 using ::FcPatternGetBool;
 using ::FcPatternGetCharSet;
+using ::FcPatternGetDouble;
 using ::FcPatternGetInteger;
 using ::FcPatternGetString;
 using ::FcResult;
@@ -91,6 +98,8 @@ using ::FcResultMatch;
 using ::FcSetApplication;
 using ::FcSetSystem;
 inline constexpr auto FcTrue = vectext_fontconfig_constants::k_FcTrue;
+using ::FcWeightFromOpenTypeDouble;
+using ::FcWeightToOpenTypeDouble;
 inline constexpr auto FC_AUTOHINT = vectext_fontconfig_constants::k_FC_AUTOHINT;
 inline constexpr auto FC_CHARSET = vectext_fontconfig_constants::k_FC_CHARSET;
 inline constexpr auto FC_FAMILY = vectext_fontconfig_constants::k_FC_FAMILY;
@@ -107,6 +116,7 @@ inline constexpr auto FC_SCALABLE = vectext_fontconfig_constants::k_FC_SCALABLE;
 inline constexpr auto FC_SLANT = vectext_fontconfig_constants::k_FC_SLANT;
 inline constexpr auto FC_SLANT_ITALIC = vectext_fontconfig_constants::k_FC_SLANT_ITALIC;
 inline constexpr auto FC_SLANT_ROMAN = vectext_fontconfig_constants::k_FC_SLANT_ROMAN;
+inline constexpr auto FC_VARIABLE = vectext_fontconfig_constants::k_FC_VARIABLE;
 inline constexpr auto FC_WEIGHT = vectext_fontconfig_constants::k_FC_WEIGHT;
 inline constexpr auto FC_WEIGHT_BOLD = vectext_fontconfig_constants::k_FC_WEIGHT_BOLD;
 inline constexpr auto FC_WEIGHT_REGULAR = vectext_fontconfig_constants::k_FC_WEIGHT_REGULAR;

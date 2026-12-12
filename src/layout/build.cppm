@@ -44,6 +44,7 @@ auto validate(TextRequest request, TextLimits limits) -> Result<empty, TextError
     format.line_height_alignment = request.line_height_alignment;
     format.hinting = request.hinting;
     format.tab_stop_distance = request.tab_stop_distance;
+    format.weight = request.weight;
     if (request.overflow < TextOverflow::Clip ||
         request.overflow > TextOverflow::EllipsisIfSuffixExceedsWidth ||
         request.tabs < TextTabs::Stops || request.tabs > TextTabs::Ignore ||
@@ -234,24 +235,32 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
     result.data.revision = collection.counters.revision;
     result.data.font_size = Some(Scalar(request.size));
     result.fonts.push(fonts.primary.clone());
-    const TextFontStyle base_style{request.bold, request.italic};
+    const TextFontStyle base_style{request.bold, request.italic, {}, request.weight};
     struct VariantKey {
         Scalar size;
-        unsigned flags;
+        unsigned weight;
+        bool italic;
         auto operator<(const VariantKey &other) const -> bool {
-            return size < other.size || (size == other.size && flags < other.flags);
+            if (size != other.size)
+                return size < other.size;
+            if (weight != other.weight)
+                return weight < other.weight;
+            return italic < other.italic;
         }
     };
     rstd::collections::BTreeMap<VariantKey, FontResolver> variants;
     auto resolver_for = [&](TextFontStyle style, Scalar size) -> Result<FontResolver *, TextError> {
-        if (size == request.size && style.bold == request.bold && style.italic == request.italic)
+        const auto weight = style.requested_weight();
+        if (size == request.size && weight == request.requested_weight() &&
+            style.italic == request.italic)
             return Ok(&fonts);
-        const VariantKey key{size, unsigned(style.bold) * 2 + unsigned(style.italic)};
+        const VariantKey key{size, weight ? *weight : 0u, style.italic};
         if (auto cached = variants.get_mut(key))
             return Ok(&**cached);
         auto variant = request;
         variant.size = size;
         variant.bold = style.bold;
+        variant.weight = style.weight;
         variant.italic = style.italic;
         auto matched = rstd_try(resolver(collection, variant));
         variants.insert(key, rstd::move(matched));

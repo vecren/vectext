@@ -226,13 +226,12 @@ auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str> path)
     if (!retained_font || env->ExceptionCheck())
         return Err(TextError::Font);
     auto view = slice<u8>::from_raw_parts(data, bytes.len());
-    const bool bold = metadata.bold, italic = metadata.italic;
-    Pattern pattern{String::make(path), index, rstd::uint16_t(bold ? 700 : 400), italic};
+    Pattern pattern{String::make(path), index, metadata.weight, metadata.italic};
     auto name = rstd::move(metadata.name);
     auto family = rstd::move(metadata.family);
     return Ok(SourceData{rstd::move(retained_buffer), rstd::move(retained_font), view,
-                         rstd::move(metadata), index, rstd::move(name), rstd::move(family), bold,
-                         italic, rstd::move(pattern)});
+                         rstd::move(metadata), index, rstd::move(name), rstd::move(family),
+                         rstd::move(pattern)});
 }
 
 auto Face::configure(const SourceData &source, Scalar size, TextLimits limits,

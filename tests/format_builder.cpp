@@ -62,4 +62,17 @@ TEST(TextFormatBuilder, FinalValuesCanBeRepairedAndOptionalSettingsCleared) {
     EXPECT_TRUE(format.auto_size.is_none());
     EXPECT_TRUE(format.source.is_none());
 }
+TEST(TextFormatBuilder, NumericWeightAndLegacyBold) {
+    auto builder = TextFormatBuilder{}.bold(true).weight(500);
+    EXPECT_EQ(builder.build().resolved_weight(), 500u);
+    EXPECT_FALSE(builder.build().bold);
+    EXPECT_EQ(builder.bold(true).build().resolved_weight(), 700u);
+    EXPECT_TRUE(builder.build().weight.is_none());
+    EXPECT_EQ(builder.weight(600).bold(false).build().resolved_weight(), 400u);
+    EXPECT_TRUE(builder.weight(Some(500u)).weight(None<unsigned>()).build().weight.is_none());
+    EXPECT_FALSE(builder.weight(0).build().valid());
+    EXPECT_TRUE(builder.weight(1).build().valid());
+    EXPECT_TRUE(builder.weight(1000).build().valid());
+    EXPECT_FALSE(builder.weight(1001).build().valid());
+}
 } // namespace

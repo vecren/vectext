@@ -76,6 +76,7 @@ struct SourceData {
     Index index{};
     String name;
     Pattern pattern;
+    bool variable{};
 
     auto bytes() const -> slice<u8> { return file ? (*file)->bytes() : owned.as_slice(); }
     auto allocator() const -> const TextAllocator & {
@@ -119,6 +120,7 @@ auto parse_source(SourceData source, ref<str> path) -> Result<SourceData, TextEr
         source.index, nullptr));
     if (!pattern)
         return Err(TextError::Font);
+    source.variable = ft::has_variations(face.get());
     source.name = rstd::move(name);
     source.pattern = rstd::move(pattern);
     return Ok(rstd::move(source));
@@ -132,13 +134,17 @@ auto parse_file_source(Arc<FontFile> file, Index index) -> Result<SourceData, Te
     return parse_source(SourceData{.file = Some(rstd::move(file)), .index = index}, path);
 }
 auto source_bytes(const SourceData &source) -> Serial { return source.owned.len().to_primitive(); }
-auto source_bold(const SourceData &source) -> bool {
-    int weight{};
-    return fc::FcPatternGetInteger(source.pattern.get(), fc::FC_WEIGHT, 0, &weight) ==
-               fc::FcResultMatch &&
-           weight >= fc::FC_WEIGHT_BOLD;
+auto source_weight(const SourceData &source) -> unsigned {
+    double weight{};
+    if (fc::FcPatternGetDouble(source.pattern.get(), fc::FC_WEIGHT, 0, &weight) !=
+        fc::FcResultMatch)
+        return 400;
+    const auto value = fc::FcWeightToOpenTypeDouble(weight);
+    return value >= 1 && value <= 1000 ? static_cast<unsigned>(__builtin_round(value)) : 400;
 }
 auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
+    if (!source.variable)
+        return Ok(Vec<FontAxis>{});
     return freetype::axes(source.bytes(), source.index, source.allocator());
 }
 auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits limits,

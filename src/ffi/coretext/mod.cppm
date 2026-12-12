@@ -31,6 +31,7 @@ using ::kCTFontCharacterSetAttribute;
 using ::kCTFontFamilyNameAttribute;
 using ::kCTFontItalicTrait;
 using ::kCTFontOrientationHorizontal;
+using ::kCTFontSlantTrait;
 using ::kCTFontSymbolicTrait;
 using ::kCTFontTableOptionNoOptions;
 using ::kCTFontTraitsAttribute;
@@ -38,4 +39,5 @@ using ::kCTFontVariationAxisDefaultValueKey;
 using ::kCTFontVariationAxisIdentifierKey;
 using ::kCTFontVariationAxisMaximumValueKey;
 using ::kCTFontVariationAxisMinimumValueKey;
+using ::kCTFontWeightTrait;
 } // namespace vectext::ffi::coretext

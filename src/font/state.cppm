@@ -16,6 +16,10 @@ using namespace rstd::literals;
 namespace vectext {
 using rstd::sync::Arc;
 using rstd::sync::Weak;
+inline constexpr auto weight_axis_tag = font_axis_tag('w', 'g', 'h', 't');
+auto axis_weight(FontAxis axis, unsigned weight) -> Scalar {
+    return rstd::cmp::max(axis.minimum, rstd::cmp::min(axis.maximum, Scalar(weight)));
+}
 struct Source {
     platform::SourceData data;
     Serial id{new_identity()}, revision;
@@ -41,19 +45,43 @@ struct Source {
                 return Err(TextError::Font);
         return Ok(variation_axes.get_or_init([&] { return rstd::move(described); })->as_slice());
     }
-    auto coordinates(slice<FontVariation> requested) const
-        -> Result<Vec<FontVariation>, TextError> {
-        Vec<FontVariation> canonical;
-        if (requested.is_empty())
-            return Ok(rstd::move(canonical));
+    auto weight_axis() const -> Option<FontAxis> {
         auto described = axes();
-        if (described.is_err())
-            return Err(described.unwrap_err());
-        auto available = described.unwrap();
+        if (described.is_ok())
+            for (auto axis : described.unwrap())
+                if (axis.tag == weight_axis_tag)
+                    return Some(axis);
+        return None();
+    }
+    struct Coordinates {
+        Vec<FontVariation> variations;
+        bool embolden{};
+    };
+    auto coordinates(slice<FontVariation> requested, Option<unsigned> weight) const
+        -> Result<Coordinates, TextError> {
+        Coordinates result;
+        if (requested.is_empty() && !weight)
+            return Ok(rstd::move(result));
+        auto described = axes();
+        slice<FontAxis> available{};
+        if (described.is_err()) {
+            auto error = described.unwrap_err();
+            if (!requested.is_empty() || error != TextError::Unsupported)
+                return Err(error);
+        } else {
+            available = described.unwrap();
+        }
         if (requested.len() > available.len())
             return Err(TextError::InvalidValue);
         usize matched{};
+        bool has_weight{};
         for (auto axis : available) {
+            auto value = axis.default_value;
+            if (axis.tag == weight_axis_tag) {
+                has_weight = true;
+                if (weight)
+                    value = axis_weight(axis, *weight);
+            }
             bool found{};
             for (auto coordinate : requested) {
                 if (coordinate.tag != axis.tag)
@@ -63,13 +91,16 @@ struct Source {
                     return Err(TextError::InvalidValue);
                 found = true;
                 ++matched;
-                if (coordinate.value != axis.default_value)
-                    canonical.push(FontVariation(coordinate));
+                value = coordinate.value;
             }
+            if (value != axis.default_value)
+                result.variations.push({axis.tag, value});
         }
         if (matched != requested.len())
             return Err(TextError::InvalidValue);
-        return Ok(rstd::move(canonical));
+        result.embolden =
+            !has_weight && weight && *weight >= 700 && platform::source_weight(data) < 600;
+        return Ok(rstd::move(result));
     }
 };
 struct Font {
@@ -296,7 +327,8 @@ auto Font::prepare_design(NativeState &state) const -> Result<hb::hb_font_t *, T
 struct FontconfigMatch {
     String family, language;
     Scalar size;
-    bool bold, italic;
+    unsigned weight;
+    bool italic;
     Arc<platform::Pattern> request;
     platform::FontSet application;
     // The font collection guard covers lazy match results.
@@ -305,7 +337,7 @@ struct FontconfigMatch {
 
     auto matches(const TextRequest &value) const -> bool {
         return family.as_str() == value.family && language.as_str() == value.language &&
-               size == value.size && bold == value.bold && italic == value.italic;
+               size == value.size && weight == value.resolved_weight() && italic == value.italic;
     }
 };
 #endif
@@ -383,13 +415,13 @@ struct Collection {
                     return Some(source.clone());
         return None();
     }
-    auto font(Arc<Source> source, Scalar size, bool embolden = false,
+    auto font(Arc<Source> source, Scalar size, Option<unsigned> weight = {},
               slice<FontVariation> requested = {}, GlyphRasterOptions raster_defaults = {})
         -> Result<Arc<Font>, TextError> {
-        auto normalized = source->coordinates(requested);
+        auto normalized = source->coordinates(requested, weight);
         if (normalized.is_err())
             return Err(normalized.unwrap_err());
-        auto variations = rstd::move(normalized).unwrap();
+        auto [variations, embolden] = rstd::move(normalized).unwrap();
         Serial alive{};
         for (usize i{}; i < instances.len();) {
             auto instance = instances[i].upgrade();

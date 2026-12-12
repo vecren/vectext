@@ -1,5 +1,6 @@
 module vectext;
 import :platform.android;
+import :layout;
 import :ffi.android;
 
 namespace vectext::android {
@@ -20,7 +21,8 @@ auto copy_pattern(const Pattern &pattern) -> Pattern {
 }
 
 auto same_pattern(const Pattern &a, const Pattern &b) -> bool {
-    if (a.path.as_str() != b.path.as_str() || a.index != b.index || a.axes.len() != b.axes.len())
+    if (a.path.as_str() != b.path.as_str() || a.index != b.index || a.weight != b.weight ||
+        a.italic != b.italic || a.axes.len() != b.axes.len())
         return false;
     for (usize i{}; i < a.axes.len(); ++i)
         if (a.axes[i] != b.axes[i])
@@ -37,7 +39,8 @@ auto system_match(const Config &config, TextRequest request, Index cp)
     ::ffi::Matcher matcher(::ffi::AFontMatcher_create());
     if (!matcher)
         return Err(TextError::Font);
-    ::ffi::AFontMatcher_setStyle(matcher.get(), request.bold ? 700 : 400, request.italic);
+    ::ffi::AFontMatcher_setStyle(matcher.get(), rstd::uint16_t(request.resolved_weight()),
+                                 request.italic);
     ::ffi::AFontMatcher_setLocales(matcher.get(), language.as_slice().as_raw_ptr());
     rstd::uint16_t text[2]{};
     unsigned count = 1;
@@ -72,22 +75,36 @@ auto system_match(const Config &config, TextRequest request, Index cp)
 }
 
 auto source_bytes(const SourceData &source) -> Serial { return source.bytes.len().to_primitive(); }
-auto source_bold(const SourceData &source) -> bool {
-    constexpr Index weight_axis =
-        (Index('w') << 24) | (Index('g') << 16) | (Index('h') << 8) | Index('t');
+auto source_weight(const SourceData &source) -> unsigned {
     for (auto axis : source.pattern.axes)
-        if (axis.tag == weight_axis)
-            return axis.value >= 600;
-    return source.bold || source.pattern.weight >= 600;
+        if (axis.tag == font_axis_tag('w', 'g', 'h', 't') && axis.value >= 1 && axis.value <= 1000)
+            return unsigned(axis.value + 0.5);
+    return source.pattern.weight;
 }
 
 auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
-    return Ok(Vec<FontAxis>::from(source.metadata.axes.as_slice()));
+    auto axes = Vec<FontAxis>::from(source.metadata.axes.as_slice());
+    for (auto &axis : axes)
+        for (auto coordinate : source.pattern.axes)
+            if (coordinate.tag == axis.tag)
+                axis.default_value = coordinate.value;
+    return Ok(rstd::move(axes));
 }
 
 auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits limits,
                 slice<FontVariation> variations) -> Result<empty, TextError> {
-    auto coordinates = variations.is_empty() ? source.pattern.axes.as_slice() : variations;
-    return face.configure(source, size, limits, coordinates);
+    if (variations.is_empty())
+        return face.configure(source, size, limits, source.pattern.axes.as_slice());
+    if (source.pattern.axes.is_empty())
+        return face.configure(source, size, limits, variations);
+    auto coordinates = Vec<FontVariation>::from(variations);
+    for (auto axis : source.pattern.axes) {
+        bool overridden{};
+        for (auto coordinate : variations)
+            overridden |= coordinate.tag == axis.tag;
+        if (!overridden)
+            coordinates.push(FontVariation(axis));
+    }
+    return face.configure(source, size, limits, coordinates.as_slice());
 }
 } // namespace vectext::android

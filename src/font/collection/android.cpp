@@ -42,24 +42,15 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
         if (output.is_empty())
             return Err(TextError::InvalidValue);
     }
-    struct Ranked {
-        unsigned score;
-        Arc<Source> source;
-    };
-    Vec<Ranked> memory;
+    Vec<RankedSource> memory;
     for (auto &source : c.sources) {
         if (!source->application)
             continue;
-        auto score = same_family(source->data.family.as_str(), request.family) ? 4u : 0u;
-        score += source->data.bold == request.bold;
-        score += source->data.italic == request.italic;
-        usize position{};
-        while (position < memory.len() && memory[position].score >= score)
-            ++position;
-        memory.insert(position, Ranked{score, source.clone()});
+        auto match = same_family(source->data.family.as_str(), request.family);
+        rank_source(memory, request, source, match, source->data.pattern.italic);
     }
     for (auto &entry : memory)
-        if (entry.score >= 4 || !c.system)
+        if (entry.family_match || !c.system)
             append(entry.source);
     if (c.system && output.len() < usize(c.limits.fallback_attempts)) {
         auto matched = android::system_match(c.config, request, 'A');
@@ -74,7 +65,7 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
     return Ok(rstd::move(output));
 }
 
-auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold,
+auto candidate_font(Collection &c, Candidate &candidate, Scalar size, Option<unsigned> weight,
                     slice<FontVariation> variations) -> Result<Arc<Font>, TextError> {
     if (candidate.font.is_some())
         return Ok(candidate.font->clone());
@@ -118,8 +109,7 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold,
             source = Some(retain_source(c, rstd::move(data), rstd::move(path), false));
         }
     }
-    auto loaded =
-        c.font(source->clone(), size, bold && !platform::source_bold((*source)->data), variations);
+    auto loaded = c.font(source->clone(), size, weight, variations);
     if (loaded.is_err())
         return Err(loaded.unwrap_err());
     candidate.font = Some(rstd::move(loaded).unwrap());
@@ -139,7 +129,7 @@ auto fallback_candidate(Collection &c, Vec<Candidate> &choices, TextRequest requ
         if (android::same_pattern(entry.pattern, *matched))
             return Ok(Option<Candidate>{});
     Candidate candidate{rstd::move(matched).unwrap(), {}, {}};
-    auto loaded = candidate_font(c, candidate, request.size, request.bold);
+    auto loaded = candidate_font(c, candidate, request.size, request.requested_weight());
     if (loaded.is_err()) {
         if (loaded.unwrap_err() == TextError::Unsupported)
             return Ok(Option<Candidate>{});

@@ -39,7 +39,8 @@ struct FontResolver {
     TextRequest request;
     auto probe(Collection &collection, Candidate &candidate, Index cp)
         -> Result<Option<ResolvedGlyph>, TextError> {
-        auto font = rstd_try(candidate_font(collection, candidate, request.size, request.bold));
+        auto font = rstd_try(
+            candidate_font(collection, candidate, request.size, request.requested_weight()));
         auto glyph = font->glyph(cp);
         if (!glyph)
             return Ok(None());
@@ -99,8 +100,8 @@ auto resolver(Collection &collection, TextRequest request) -> Result<FontResolve
         return Err(TextError::InvalidValue);
     auto choices = rstd_try(candidates(collection, request));
     auto *first = rstd_try(primary_candidate(collection, choices));
-    auto primary = rstd_try(
-        candidate_font(collection, *first, request.size, request.bold, request.variations));
+    auto primary = rstd_try(candidate_font(collection, *first, request.size,
+                                           request.requested_weight(), request.variations));
     return Ok(FontResolver{rstd::move(choices), rstd::move(primary), request});
 }
 } // namespace vectext

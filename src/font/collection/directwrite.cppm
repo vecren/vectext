@@ -26,27 +26,17 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
         if (output.is_empty())
             return Err(TextError::InvalidValue);
     }
-    struct Ranked {
-        unsigned score{};
-        Arc<Source> source;
-    };
-    Vec<Ranked> memory;
+    Vec<RankedSource> memory;
     auto family = directwrite::wide(request.family);
     for (auto &source : c.sources) {
         if (!source->application)
             continue;
         auto name = directwrite::wide(source->data.family.as_str());
-        unsigned score =
-            dw::equal_name(name.as_slice().as_raw_ptr(), family.as_slice().as_raw_ptr()) ? 4 : 0;
-        score += source->data.bold == request.bold;
-        score += source->data.italic == request.italic;
-        usize position{};
-        while (position < memory.len() && memory[position].score >= score)
-            ++position;
-        memory.insert(position, Ranked{score, source.clone()});
+        auto match = dw::equal_name(name.as_slice().as_raw_ptr(), family.as_slice().as_raw_ptr());
+        rank_source(memory, request, source, match, source->data.italic);
     }
     for (auto &entry : memory)
-        if (entry.score >= 4 || !c.system)
+        if (entry.family_match || !c.system)
             append(entry.source);
     if (c.system && output.len() < usize(c.limits.fallback_attempts)) {
         auto matched = directwrite::system_match(c.config, request, 0);
@@ -60,7 +50,7 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
         return Err(TextError::Font);
     return Ok(rstd::move(output));
 }
-auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold = false,
+auto candidate_font(Collection &c, Candidate &candidate, Scalar size, Option<unsigned> weight = {},
                     slice<FontVariation> variations = {}) -> Result<Arc<Font>, TextError> {
     if (candidate.font.is_some())
         return Ok(candidate.font->clone());
@@ -96,8 +86,7 @@ auto candidate_font(Collection &c, Candidate &candidate, Scalar size, bool bold 
             source = Some(rstd::move(added));
         }
     }
-    auto loaded = c.font(source->clone(), effective_size,
-                         bold && !platform::source_bold((*source)->data), variations);
+    auto loaded = c.font(source->clone(), effective_size, weight, variations);
     if (loaded.is_err())
         return Err(loaded.unwrap_err());
     candidate.font = Some(rstd::move(loaded).unwrap());

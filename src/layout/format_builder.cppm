@@ -51,12 +51,26 @@ class TextFormatBuilder {
         return rstd::move(*this);
     }
     auto bold(bool value) & -> TextFormatBuilder & {
-        value_.bold = rstd::move(value);
+        value_.weight = None<unsigned>();
+        value_.bold = value;
         return *this;
     }
     auto bold(bool value) && -> TextFormatBuilder {
         bold(rstd::move(value));
         return rstd::move(*this);
+    }
+    auto weight(Option<unsigned> value) & -> TextFormatBuilder & {
+        value_.bold = false;
+        value_.weight = value;
+        return *this;
+    }
+    auto weight(Option<unsigned> value) && -> TextFormatBuilder {
+        weight(value);
+        return rstd::move(*this);
+    }
+    auto weight(unsigned value) & -> TextFormatBuilder & { return weight(Some(value)); }
+    auto weight(unsigned value) && -> TextFormatBuilder {
+        return rstd::move(*this).weight(Some(value));
     }
     auto italic(bool value) & -> TextFormatBuilder & {
         value_.italic = rstd::move(value);

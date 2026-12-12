@@ -26,7 +26,6 @@ struct SourceData {
     Sfnt metadata;
     Index index{};
     String name, family;
-    bool bold{}, italic{};
     Pattern pattern;
 };
 class Face {
@@ -61,7 +60,7 @@ auto system_match(const Config &, TextRequest request, Index cp) -> Result<Patte
 auto copy_pattern(const Pattern &pattern) -> Pattern;
 auto same_pattern(const Pattern &a, const Pattern &b) -> bool;
 auto source_bytes(const SourceData &source) -> Serial;
-auto source_bold(const SourceData &source) -> bool;
+auto source_weight(const SourceData &source) -> unsigned;
 auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError>;
 auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits limits,
                 slice<FontVariation> variations) -> Result<empty, TextError>;

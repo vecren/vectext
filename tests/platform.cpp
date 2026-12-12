@@ -28,6 +28,20 @@ TEST(VectextPlatform, OriginalRasterizerStillSupportsDefaultRequests) {
 }
 
 #if __is_target_os(linux) && !__is_target_environment(android)
+TEST(VectextFreeType, FontconfigVariableWeightIsContinuous) {
+    SystemTextService service(isolated_collection());
+    TextRequest request{.text = "A"_str, .family = "Vectext Test Weight"_str, .size = 100};
+    auto shape = [&](unsigned weight) {
+        request.weight = Some(weight);
+        return service.layout(request).unwrap();
+    };
+    auto medium = shape(500), next = shape(501), heavy = shape(900);
+    EXPECT_LT(medium.logical_bounds().width, next.logical_bounds().width);
+    EXPECT_LT(next.logical_bounds().width, heavy.logical_bounds().width);
+    EXPECT_EQ(medium.fonts()[usize()].id(), shape(500).fonts()[usize()].id());
+    EXPECT_EQ(heavy.fonts()[usize()].id(), shape(1000).fonts()[usize()].id());
+}
+
 TEST(VectextFreeType, NativeHintingUsesFontconfigAndWindowScale) {
     SystemTextService service(isolated_collection());
     TextRequest request{
