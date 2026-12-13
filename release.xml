@@ -1,2 +1,10 @@
+<release version="0.1.1" date="2026-12-13">
+  <description>
+    <ul>
+      <li>Support numeric font weights in text layout, font matching and variable fonts.</li>
+      <li>Add equality comparisons for TextFormat.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.0" date="2026-12-11">
 </release>
