@@ -2,6 +2,7 @@ module;
 #include <rstd/macro.hpp>
 module vectext:font.state;
 import :font;
+import :font.cache;
 import :layout;
 import :types;
 import :platform;
@@ -351,8 +352,7 @@ struct Collection {
     platform::Config config;
     TextBuffer<Arc<Source>> sources;
     TextBuffer<Weak<Source>> all_sources;
-    TextBuffer<Weak<Font>> instances;
-    TextBuffer<Arc<Font>> retained;
+    FontCache<Font> fonts;
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
     TextBuffer<Arc<FontconfigMatch>> fontconfig_matches;
     TextBuffer<Weak<platform::FontFile>> font_files;
@@ -361,7 +361,7 @@ struct Collection {
                platform::Config initial = {})
         : system(system), config_path(rstd::move(path)), limits(limits),
           allocator(rstd::move(storage)), config(rstd::move(initial)), sources(allocator.clone()),
-          all_sources(allocator.clone()), instances(allocator.clone()), retained(allocator.clone())
+          all_sources(allocator.clone()), fonts(allocator)
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
           ,
           fontconfig_matches(allocator.clone()), font_files(allocator.clone())
@@ -393,7 +393,7 @@ struct Collection {
         return bytes;
     }
     void clear_cache() {
-        retained.clear();
+        fonts.clear();
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
         fontconfig_matches.clear();
 #endif
@@ -422,44 +422,17 @@ struct Collection {
         if (normalized.is_err())
             return Err(normalized.unwrap_err());
         auto [variations, embolden] = rstd::move(normalized).unwrap();
-        Serial alive{};
-        for (usize i{}; i < instances.len();) {
-            auto instance = instances[i].upgrade();
-            if (!instance) {
-                instances.remove(i);
-                continue;
-            }
-            ++alive;
-            if (instance->revision == counters.revision && instance->size == size &&
-                instance->embolden == embolden && Arc<Source>::ptr_eq(instance->source, source) &&
-                instance->raster_defaults == raster_defaults &&
-                instance->variations.as_slice() == variations.as_slice()) {
-                ++counters.font_hits;
-                return Ok(rstd::move(instance));
-            }
-            ++i;
-        }
-        if (alive >= limits.font_instances) {
-            retained.clear();
-            alive = 0;
-            for (auto &weak : instances)
-                if (!weak.expired())
-                    ++alive;
-            if (alive >= limits.font_instances)
-                return Err(TextError::Limit);
-        }
-        auto result = Arc<Font>::make_in(
-            allocator.clone(), rstd::move(source), size, counters.revision, limits, embolden,
-            rstd::move(variations), raster_defaults, allocator.clone());
-        {
-            auto status = result.get_mut().unwrap()->initialize();
-            if (status.is_err())
-                return Err(status.unwrap_err());
-        }
-        instances.push(result.downgrade());
-        retained.push(result.clone());
-        ++counters.font_loads;
-        return Ok(rstd::move(result));
+        auto matches = [&](const Arc<Font> &instance) {
+            return instance->size == size && instance->embolden == embolden &&
+                   Arc<Source>::ptr_eq(instance->source, source) &&
+                   instance->raster_defaults == raster_defaults &&
+                   instance->variations.as_slice() == variations.as_slice();
+        };
+        return fonts.resolve(limits, counters, matches, [&] {
+            return Arc<Font>::make_in(
+                allocator.clone(), rstd::move(source), size, counters.revision, limits, embolden,
+                rstd::move(variations), raster_defaults, allocator.clone());
+        });
     }
 };
 struct Candidate {

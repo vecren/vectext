@@ -21,6 +21,8 @@ rtti = false
 default = false
 
 [dependencies]
+wasmto = { version = "0.1.0", condition = 'target.triple == "wasm32-unknown-unknown"' }
+wasmto-plugin = { version = "0.1.0", condition = 'target.triple == "wasm32-unknown-unknown"' }
 harfbuzz = { version = "15.0.0", condition = 'target.triple != "wasm32-unknown-unknown" && target.os != "android" && (feature.vendored || target.os == "macos" || target.os == "windows")' }
 liunicode = { version = "0.1.0" }
 rstd-std = { version = "0.1.5", pub = true }

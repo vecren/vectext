@@ -461,8 +461,16 @@ struct GlyphOutlineCommand {
 struct GlyphOutline {
     TextBuffer<GlyphOutlineCommand> commands;
 };
+#if defined(__wasm32__) && __is_target_os(unknown)
+struct CanvasGlyph {
+    ref<str> font, text;
+};
+#endif
 struct FontRasterizer {
     virtual ~FontRasterizer() = default;
+#if defined(__wasm32__) && __is_target_os(unknown)
+    virtual auto canvas_glyph(Index) const -> Option<CanvasGlyph> { return None(); }
+#endif
     // Concurrent rasterization is opt-in for custom implementations.
     virtual auto concurrent_rasterization() const -> bool { return false; }
     virtual auto supports_raster_options() const -> bool { return false; }
@@ -534,6 +542,11 @@ class FontInstance {
     }
     auto id() const -> Serial { return data_->id; }
     auto name() const -> ref<str> { return data_->name.as_str(); }
+#if defined(__wasm32__) && __is_target_os(unknown)
+    auto canvas_glyph(Index glyph) const -> Option<CanvasGlyph> {
+        return data_->rasterizer->canvas_glyph(glyph);
+    }
+#endif
     auto glyph_color(Index glyph) const -> GlyphColor {
         return data_->rasterizer->glyph_color(glyph);
     }

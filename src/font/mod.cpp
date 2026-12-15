@@ -1,8 +1,12 @@
 module vectext;
+#if defined(__wasm32__) && __is_target_os(unknown)
+import :font.web;
+#else
 import :font.state;
 import :font.collection;
-import :layout.build;
 import :font.raster;
+#endif
+import :layout.build;
 import :types;
 using namespace rstd::prelude;
 namespace vectext {
@@ -53,6 +57,15 @@ auto FontCollection::add_font(slice<unsigned char> bytes, Index face_index)
         return Err(result.unwrap_err());
     return Ok(empty{});
 }
+#if defined(__wasm32__) && __is_target_os(unknown)
+auto FontCollection::register_font(slice<unsigned char>, Index, Option<FontMetrics>)
+    -> Result<FontSource, TextError> {
+    return Err(TextError::Unsupported);
+}
+auto FontCollection::axes(FontSource) const -> Result<Vec<FontAxis>, TextError> {
+    return Err(TextError::Unsupported);
+}
+#else
 auto FontCollection::register_font(slice<unsigned char> bytes, Index face_index,
                                    Option<FontMetrics> metrics) -> Result<FontSource, TextError> {
     auto guard = impl_->state.lock().unwrap();
@@ -82,6 +95,7 @@ auto FontCollection::axes(FontSource handle) const -> Result<Vec<FontAxis>, Text
         return Err(result.unwrap_err());
     return Ok(Vec<FontAxis>::from(result.unwrap()));
 }
+#endif
 auto FontCollection::refresh() -> Result<empty, TextError> {
     auto guard = impl_->state.lock().unwrap();
     auto &state = *guard;
@@ -102,9 +116,7 @@ auto FontCollection::stats() const -> FontStats {
     auto &state = *guard;
     auto stats = state.counters;
     stats.font_bytes = state.source_bytes();
-    for (const auto &weak : state.instances)
-        if (!weak.expired())
-            ++stats.instances;
+    stats.instances = state.fonts.alive();
     return stats;
 }
 auto FontCollection::revision() const -> Serial { return stats().revision; }
@@ -130,8 +142,13 @@ auto SystemTextService::layout(TextRequest request) -> Result<TextLayout, TextEr
     auto result = rstd::move(built).unwrap();
     for (auto &font : result.fonts) {
         auto rasterizer = Box<Rasterizer>::make(font.clone());
+#if defined(__wasm32__) && __is_target_os(unknown)
+        auto name = font->family.clone();
+#else
+        auto name = font->source->data.name.clone();
+#endif
         result.data.fonts.push(
-            FontInstance(font->id, font->source->data.name.clone(),
+            FontInstance(font->id, rstd::move(name),
                          Box<FontRasterizer>::from_raw(
                              rstd::move(rasterizer).into_raw().template cast<FontRasterizer>()),
                          state.allocator.clone()));

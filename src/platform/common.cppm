@@ -1,5 +1,7 @@
 module;
+#if !(defined(__wasm32__) && __is_target_os(unknown))
 #include <string.h>
+#endif
 module vectext:platform.common;
 import :types;
 import :layout;
@@ -16,9 +18,11 @@ inline auto color_bitmap_fits(Index width, Index height, const TextLimits &limit
             Serial(width) * 4 <=
                 rstd::cmp::min(limits.bitmap_bytes, Serial(usize::MAX.to_primitive())) / height);
 }
+enum class BitmapFormat { PremultipliedBGRA, StraightRGBA };
 inline auto bitmap_color(Index width, Index height, const unsigned char *bytes,
                          rstd::int64_t stride, const TextLimits &limits,
-                         const TextAllocator &allocator)
+                         const TextAllocator &allocator,
+                         BitmapFormat format = BitmapFormat::PremultipliedBGRA)
     -> Result<TextBuffer<unsigned char>, TextError> {
     if (!color_bitmap_fits(width, height, limits))
         return Err(TextError::Limit);
@@ -35,11 +39,14 @@ inline auto bitmap_color(Index width, Index height, const unsigned char *bytes,
         for (Index x{}; x < width; ++x) {
             const auto *pixel = row + Serial(x) * 4;
             const auto alpha = pixel[3];
-            for (int channel = 2; channel >= 0; --channel) {
-                const auto normalized = alpha ? Scalar(pixel[channel]) / alpha : 0;
+            for (int channel = 0; channel < 3; ++channel) {
+                const auto normalized = format == BitmapFormat::StraightRGBA
+                                            ? Scalar(pixel[channel]) / 255
+                                            : alpha ? Scalar(pixel[2 - channel]) / alpha : 0;
                 const auto srgb = normalized > 1 ? 1 : normalized;
-                const auto linear =
-                    srgb <= .04045 ? srgb / 12.92 : __builtin_pow((srgb + .055) / 1.055, 2.4);
+                const auto linear = srgb <= .04045
+                                        ? srgb / 12.92
+                                        : f64((srgb + .055) / 1.055).powf(f64(2.4)).to_primitive();
                 rgba.push(static_cast<unsigned char>(linear * alpha + .5));
             }
             rgba.push(static_cast<unsigned char>(alpha));
@@ -94,6 +101,7 @@ struct GlyphOutlineBuilder {
         return Ok(rstd::move(outline));
     }
 };
+#if !(defined(__wasm32__) && __is_target_os(unknown))
 inline auto string_view(const char *s) -> ref<str> {
     return ref<str>::from_raw_parts_unchecked(reinterpret_cast<const rstd::byte *>(s),
                                               usize(strlen(s)));
@@ -106,4 +114,5 @@ inline auto terminated(ref<str> s) -> Vec<char> {
     out.push('\0');
     return out;
 }
+#endif
 } // namespace vectext

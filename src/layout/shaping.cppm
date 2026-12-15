@@ -2,9 +2,13 @@ module;
 #include <rstd/macro.hpp>
 
 module vectext:layout.shaping;
+#if defined(__wasm32__) && __is_target_os(unknown)
+import :font.web;
+#else
 import :font.state;
-import :layout;
 import :layout.shaping_font;
+#endif
+import :layout;
 import :types;
 import liunicode;
 
@@ -61,6 +65,7 @@ auto latin_shaping_character(Index cp) -> bool {
     return latin.contains(cp) || inherited.contains(cp);
 }
 
+#if !(defined(__wasm32__) && __is_target_os(unknown))
 auto shape_run(ShapedText &output, slice<Character> source, Index start, Index end,
                const TextRequest &request, const Font &font, bool ligatures, Index limit)
     -> Result<bool, TextError> {
@@ -150,6 +155,8 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
     return Ok(true);
 }
 
+#endif
+
 auto shape_characters(slice<Character> source, const TextRequest &request, slice<Arc<Font>> fonts,
                       Index limit, const TextAllocator &allocator)
     -> Result<ShapedText, TextError> {
@@ -157,6 +164,57 @@ auto shape_characters(slice<Character> source, const TextRequest &request, slice
                       TextBuffer<LayoutGlyph>(allocator.clone())};
     output.characters.reserve(source.len());
     const auto count = Index(source.len().to_primitive());
+#if defined(__wasm32__) && __is_target_os(unknown)
+    for (Index i = 0; i < count;) {
+        auto cluster = source[usize(i++)];
+        if (cluster.cluster_end || cluster.newline || cluster.tab || cluster.object != ~Index{}) {
+            output.characters.push(rstd::move(cluster));
+            continue;
+        }
+        // Measure joined emoji, combining marks and variation selectors as one grapheme.
+        const auto first = i - 1;
+        while (i < count && !cluster.cluster_end) {
+            const auto &next = source[usize(i)];
+            if (next.font != cluster.font || next.newline || next.tab || next.object != ~Index{})
+                break;
+            cluster.end = next.end;
+            cluster.source_end = next.source_end;
+            cluster.cluster_end = next.cluster_end;
+            cluster.soft_break = next.soft_break;
+            ++i;
+        }
+        if (!cluster.cluster_end) {
+            for (auto j = first; j < i; ++j)
+                output.characters.push(Character(source[usize(j)]));
+            continue;
+        }
+        auto text = request.text->get(usize(cluster.begin), usize(cluster.end)).unwrap();
+        auto measured = rstd_try(fonts[usize(cluster.font)]->cluster(text));
+        cluster.glyph = measured.glyph;
+        cluster.advance = measured.metrics.advance;
+        cluster.ink = measured.metrics.ink;
+        if (output.glyphs.len() >= usize(limit)) return Err(TextError::Limit);
+        cluster.glyph_begin = Index(output.glyphs.len().to_primitive());
+        cluster.glyph_end = cluster.glyph_begin + 1;
+        output.glyphs.push({cluster.glyph, cluster.advance, {}});
+        output.characters.push(rstd::move(cluster));
+    }
+    for (usize i(1); i < output.characters.len(); ++i) {
+        auto &left = output.characters[i - usize(1)];
+        auto &right = output.characters[i];
+        if (left.font != right.font || left.glyph_begin != left.glyph_end ||
+            right.glyph_begin != right.glyph_end || left.advance <= 0 || right.advance <= 0 ||
+            left.object != ~Index{} || right.object != ~Index{} || !left.cluster_end ||
+            !right.cluster_end || !latin_shaping_character(left.code) ||
+            !latin_shaping_character(right.code))
+            continue;
+        const auto pair = request.text->get(usize(left.begin), usize(right.end)).unwrap();
+        const auto adjustment =
+            rstd_try(fonts[usize(left.font)]->kerning(left.glyph, right.glyph, pair));
+        left.advance += adjustment;
+        right.reshape_before = adjustment != 0;
+    }
+#else
     auto eligible = [&](const Character &c) {
         return !c.newline && !c.tab && !c.missing && c.object == ~Index{} &&
                latin_shaping_character(c.code);
@@ -182,6 +240,7 @@ auto shape_characters(slice<Character> source, const TextRequest &request, slice
         for (; start < end; ++start)
             output.characters.push(Character(source[usize(start)]));
     }
+#endif
     return Ok(rstd::move(output));
 }
 } // namespace vectext

@@ -2,8 +2,12 @@ module;
 #include <rstd/macro.hpp>
 
 module vectext:layout.build;
+#if defined(__wasm32__) && __is_target_os(unknown)
+import :font.web;
+#else
 import :font.state;
 import :font.collection;
+#endif
 import :layout.queries;
 import :layout.shaping;
 import :layout;
