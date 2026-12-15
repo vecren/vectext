@@ -64,6 +64,15 @@ struct TextSpacing {
     auto operator==(const TextSpacing &) const -> bool = default;
 };
 
+// Metrics are expressed in em units and belong to one registered font source.
+struct FontMetrics {
+    Scalar ascent{}, descent{}, height{};
+    auto valid() const -> bool {
+        return finite(ascent) && finite(descent) && finite(height) && ascent >= 0 && descent >= 0 &&
+               height > 0 && ascent <= 64 && descent <= 64 && height <= 64 && ascent + descent > 0;
+    }
+    auto operator==(const FontMetrics &) const -> bool = default;
+};
 struct FontSource {
     Serial collection{}, source{};
     friend auto operator==(const FontSource &, const FontSource &) -> bool = default;
