@@ -328,17 +328,27 @@ auto Font::prepare_design(NativeState &state) const -> Result<hb::hb_font_t *, T
 struct FontconfigMatch {
     String family, language;
     Scalar size;
-    unsigned weight;
+    Option<unsigned> weight;
     bool italic;
     Arc<platform::Pattern> request;
     platform::FontSet application;
     // The font collection guard covers lazy match results.
     mutable platform::Pattern primary;
     mutable platform::FontSet fallback;
+    mutable TextBuffer<bool> rejected;
+
+    auto is_rejected(int index) const -> bool {
+        return !rejected.is_empty() && rejected[usize(index)];
+    }
+    void reject(int index) const {
+        if (rejected.is_empty())
+            rejected.resize(usize(fallback->nfont), false);
+        rejected[usize(index)] = true;
+    }
 
     auto matches(const TextRequest &value) const -> bool {
         return family.as_str() == value.family && language.as_str() == value.language &&
-               size == value.size && weight == value.resolved_weight() && italic == value.italic;
+               size == value.size && weight == value.requested_weight() && italic == value.italic;
     }
 };
 #endif

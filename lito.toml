@@ -27,6 +27,7 @@ harfbuzz = { version = "15.0.0", condition = 'target.triple != "wasm32-unknown-u
 liunicode = { version = "0.1.0" }
 rstd-std = { version = "0.1.5", pub = true }
 rstd-dlopn = { version = "0.1.11", condition = 'target.os == "linux" && !feature.vendored' }
+rstd-log = { version = "0.1.7", condition = 'target.triple != "wasm32-unknown-unknown" && target.os != "macos" && target.os != "windows" && target.os != "android"' }
 
 [external-dependencies.pkg-config]
 fontconfig = { module = "fontconfig", version = ">= 2.14", pub = true, condition = 'target.triple != "wasm32-unknown-unknown" && target.os != "macos" && target.os != "windows" && target.os != "android"' }

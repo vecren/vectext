@@ -7,6 +7,7 @@ import :font.synthesis;
 import :font.collection.common;
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
 import :font.collection.fontconfig;
+import vectext.ffi.fontconfig;
 #endif
 #if !__is_target_os(macos) && !__is_target_os(windows)
 import vectext.ffi.freetype;
@@ -26,12 +27,22 @@ TEST(VectextInternal, PrivateWeightMatchingOrder) {
 }
 
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
-TEST(VectextInternal, FontconfigSortsOnlyOnFallback) {
+namespace {
+namespace fc = vectext::ffi::fontconfig;
+
+auto incomplete_woff() -> fc::Pattern {
+    fc::Pattern pattern(fc::FcPatternCreate());
+    const fc::FcChar8 file[] = "KaTeX_AMS-Regular.woff", wrapper[] = "WOFF";
+    EXPECT_TRUE(fc::FcPatternAddString(pattern.get(), fc::FC_FILE, file));
+    EXPECT_TRUE(fc::FcPatternAddString(pattern.get(), "fontwrapper", wrapper));
+    return pattern;
+}
+
+void add_fontconfig_fonts(Collection &collection) {
     using namespace rstd::literals;
     auto directory = rstd::path::PathBuf::from(__FILE__ ""_str);
     auto data = rstd::path::PathBuf::from(directory.as_path().parent().unwrap());
     data.push(rstd::path::PathBuf::from("data"_str).as_path());
-    Collection collection(false, String(), {}, {});
     collection.config = collection.make_config().unwrap();
     const ref<str> names[]{"DejaVuSans.ttf"_str, "NotoSansCJK-subset.ttf"_str};
     for (auto name : names) {
@@ -42,6 +53,104 @@ TEST(VectextInternal, FontconfigSortsOnlyOnFallback) {
         owned.extend_from_slice(bytes.as_slice());
         ASSERT_TRUE(add_source(collection, rstd::move(owned), 0, String(), true).is_ok());
     }
+}
+} // namespace
+
+TEST(VectextInternal, FontconfigReplacesIncompletePrimary) {
+    using namespace rstd::literals;
+    Collection collection(false, String(), {.fallback_attempts = 1}, {});
+    add_fontconfig_fonts(collection);
+    TextRequest request{.text = "A"_str, .family = "DejaVu Sans"_str};
+    auto match = fontconfig_match(collection, request).unwrap();
+    match->primary = incomplete_woff();
+    for (int i = 0; i < 2; ++i) {
+        auto layout = build_layout(collection, request);
+        ASSERT_TRUE(layout.is_ok());
+        EXPECT_EQ(layout->data.missing_glyphs, 0u);
+        EXPECT_EQ(layout->fonts[usize()]->source->id, collection.sources[usize()]->id);
+    }
+    EXPECT_EQ(collection.counters.font_loads, 1u);
+    ASSERT_TRUE(bool(match->fallback));
+    EXPECT_TRUE(same_face(match->primary.get(), match->application->fonts[0]));
+}
+
+TEST(VectextInternal, FontconfigMatchesFilesWithIncompleteEntry) {
+    using namespace rstd::literals;
+    auto source = rstd::path::PathBuf::from(__FILE__ ""_str);
+    auto config = rstd::path::PathBuf::from(source.as_path().parent().unwrap());
+    config.push(rstd::path::PathBuf::from("data/fonts.conf"_str).as_path());
+    Collection collection(false, String::make(config.as_path().to_str().unwrap()), {}, {});
+    collection.config = collection.make_config().unwrap();
+    TextRequest request{.text = "A中"_str, .family = "DejaVu Sans"_str, .language = "en"_str};
+    auto match = fontconfig_match(collection, request).unwrap();
+    ASSERT_TRUE(fc::FcFontSetAdd(match->application.get(), incomplete_woff().release()));
+    auto layout = build_layout(collection, request);
+    ASSERT_TRUE(layout.is_ok());
+    EXPECT_EQ(layout->data.missing_glyphs, 0u);
+    ASSERT_EQ(layout->fonts.len(), usize(2));
+    const auto &primary = layout->fonts[usize()];
+    EXPECT_EQ(primary->source->data.family.as_str(), "DejaVu Sans"_str);
+#if __is_target_os(linux)
+    EXPECT_EQ(primary->raster_defaults.hinting, GlyphHinting::Medium);
+    EXPECT_TRUE(primary->raster_defaults.autohint);
+#endif
+    const auto *selected = match->primary.get();
+    auto again = build_layout(collection, request);
+    ASSERT_TRUE(again.is_ok());
+    EXPECT_EQ(match->primary.get(), selected);
+    EXPECT_EQ(again->fonts[usize()]->id, primary->id);
+}
+
+TEST(VectextInternal, FontconfigSkipsBrokenFallbacksWithinBudget) {
+    using namespace rstd::literals;
+    Collection collection(false, String(), {.fallback_attempts = 2}, {});
+    add_fontconfig_fonts(collection);
+    TextRequest request{.text = "A中中"_str,
+                        .source = Some(FontSource{collection.id, collection.sources[usize()]->id})};
+    auto match = fontconfig_match(collection, request).unwrap();
+    fc::Pattern missing(fc::FcPatternDuplicate(collection.sources[usize(1)]->data.pattern.get()));
+    fc::FcPatternDel(missing.get(), fc::FC_FILE);
+    const fc::FcChar8 file[] = "nonexistent-fallback.ttf";
+    ASSERT_TRUE(fc::FcPatternAddString(missing.get(), fc::FC_FILE, file));
+    match->fallback.reset(fc::FcFontSetCreate());
+    ASSERT_TRUE(fc::FcFontSetAdd(match->fallback.get(), incomplete_woff().release()));
+    ASSERT_TRUE(fc::FcFontSetAdd(match->fallback.get(), missing.release()));
+    ASSERT_EQ(match->application->nfont, 2);
+    ASSERT_TRUE(fc::FcFontSetAdd(match->fallback.get(),
+                                 fc::FcPatternDuplicate(match->application->fonts[1])));
+    auto layout = build_layout(collection, request);
+    ASSERT_TRUE(layout.is_ok());
+    EXPECT_EQ(layout->data.missing_glyphs, 0u);
+    ASSERT_EQ(layout->fonts.len(), usize(2));
+    EXPECT_EQ(layout->fonts[usize()]->source->id, collection.sources[usize()]->id);
+    EXPECT_EQ(layout->fonts[usize(1)]->source->id, collection.sources[usize(1)]->id);
+}
+
+TEST(VectextInternal, FontconfigNoUsablePrimary) {
+    using namespace rstd::literals;
+    Collection collection(false, String(), {}, {});
+    collection.config = collection.make_config().unwrap();
+    TextRequest request{.text = "A"_str};
+    auto match = fontconfig_match(collection, request).unwrap();
+    ASSERT_TRUE(fc::FcFontSetAdd(match->application.get(), incomplete_woff().release()));
+    auto layout = build_layout(collection, request);
+    ASSERT_TRUE(layout.is_err());
+    EXPECT_EQ(layout.unwrap_err(), TextError::Font);
+}
+
+TEST(VectextInternal, FontconfigPreservesFallbackLimitError) {
+    using namespace rstd::literals;
+    Collection collection(false, String(), {.font_instances = 1}, {});
+    add_fontconfig_fonts(collection);
+    auto layout = build_layout(collection, {.text = "A中"_str, .family = "DejaVu Sans"_str});
+    ASSERT_TRUE(layout.is_err());
+    EXPECT_EQ(layout.unwrap_err(), TextError::Limit);
+}
+
+TEST(VectextInternal, FontconfigSortsOnlyOnFallback) {
+    using namespace rstd::literals;
+    Collection collection(false, String(), {}, {});
+    add_fontconfig_fonts(collection);
 
     TextRequest request{.text = "Latin"_str, .family = "DejaVu Sans"_str};
     ASSERT_TRUE(build_layout(collection, request).is_ok());
