@@ -1,3 +1,14 @@
+<release version="0.1.2" date="2026-12-16">
+  <description>
+    <ul>
+      <li>Use the browser Canvas API for text metrics and glyph rasterization on wasm32. Generate glyph outlines from the resulting masks.</li>
+      <li>Provide the textCanvas.create import in the web host to create a canvas with the requested width and height.</li>
+      <li>Expose the resolved font family through FontInstance::family.</li>
+      <li>Skip unusable fonts when selecting primary and fallback faces with Fontconfig.</li>
+      <li>Omit FC_LANG for the undetermined language tag "und" so Fontconfig can honor the preferred font for the current locale.</li>
+    </ul>
+  </description>
+</release>
 <release version="0.1.1" date="2026-12-13">
   <description>
     <ul>
