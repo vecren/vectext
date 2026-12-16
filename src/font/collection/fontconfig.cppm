@@ -213,14 +213,16 @@ auto fontconfig_match(Collection &c, const TextRequest &request)
     }
 
     fc::Pattern pattern(fc::FcPatternCreate());
-    auto family = terminated(request.family), language = terminated(request.language);
-    if (!pattern ||
-        !fc::FcPatternAddString(
-            pattern.get(), fc::FC_FAMILY,
-            reinterpret_cast<const fc::FcChar8 *>(family.as_slice().as_raw_ptr())) ||
-        !fc::FcPatternAddString(
-            pattern.get(), fc::FC_LANG,
-            reinterpret_cast<const fc::FcChar8 *>(language.as_slice().as_raw_ptr())) ||
+    auto add_string = [&](const char *key, ref<str> value) {
+        auto buffer = terminated(value);
+        return fc::FcPatternAddString(
+            pattern.get(), key,
+            reinterpret_cast<const fc::FcChar8 *>(buffer.as_slice().as_raw_ptr()));
+    };
+    // A literal "und" can override the locale's preferred face in Fontconfig.
+    const bool has_language = !request.language->is_empty() && request.language != "und"_str;
+    if (!pattern || !add_string(fc::FC_FAMILY, request.family) ||
+        (has_language && !add_string(fc::FC_LANG, request.language)) ||
         !fc::FcPatternAddDouble(pattern.get(), fc::FC_WEIGHT,
                                 fc::FcWeightFromOpenTypeDouble(request.resolved_weight())) ||
         !fc::FcPatternAddInteger(pattern.get(), fc::FC_SLANT,

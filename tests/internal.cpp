@@ -7,6 +7,7 @@ import :font.synthesis;
 import :font.collection.common;
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
 import :font.collection.fontconfig;
+import :platform.common;
 import vectext.ffi.fontconfig;
 #endif
 #if !__is_target_os(macos) && !__is_target_os(windows)
@@ -55,6 +56,24 @@ void add_fontconfig_fonts(Collection &collection) {
     }
 }
 } // namespace
+
+TEST(VectextInternal, FontconfigUsesDefaultLanguageForUndeterminedText) {
+    using namespace rstd::literals;
+    Collection collection(false, String(), {}, {});
+    collection.config = collection.make_config().unwrap();
+    auto language = [&](TextRequest request) {
+        const auto match = fontconfig_match(collection, request).unwrap();
+        fc::FcChar8 *value{};
+        if (fc::FcPatternGetString(match->request->get(), fc::FC_LANG, 0, &value) !=
+            fc::FcResultMatch)
+            return String();
+        return String::make(string_view(reinterpret_cast<const char *>(value)));
+    };
+    const auto fallback = language({});
+    EXPECT_EQ(fallback, language({.language = ""_str}));
+    const auto arabic = language({.language = "ar"_str});
+    EXPECT_EQ(arabic.as_str(), "ar"_str);
+}
 
 TEST(VectextInternal, FontconfigReplacesIncompletePrimary) {
     using namespace rstd::literals;
