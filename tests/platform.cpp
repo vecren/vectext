@@ -20,6 +20,7 @@ TEST(VectextPlatform, OriginalRasterizerStillSupportsDefaultRequests) {
     FontInstance font(
         String::make("Test rasterizer"_str),
         Box<FontRasterizer>::from_raw(rstd::move(rasterizer).into_raw().cast<FontRasterizer>()));
+    EXPECT_TRUE(font.family()->is_empty());
     EXPECT_FALSE(font.supports_raster_options());
     EXPECT_EQ(font.rasterize(1, 2).unwrap().scale, 2.);
     EXPECT_EQ(font.rasterize(2, 1, {}).unwrap_err(), TextError::InvalidIndex);
@@ -49,6 +50,7 @@ TEST(VectextFreeType, NativeHintingUsesFontconfigAndWindowScale) {
     const auto layout = service.layout(request).unwrap();
     const auto glyph = layout.glyphs()[usize()];
     const auto &font = layout.fonts()[usize(glyph.font)];
+    EXPECT_EQ(font.family(), "DejaVu Sans"_str);
     ASSERT_TRUE(font.supports_raster_options());
     EXPECT_EQ(layout.hinting(), GlyphHinting::Default);
     auto system = font.native_raster_options(layout.hinting(), 1);

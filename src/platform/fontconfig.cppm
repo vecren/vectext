@@ -74,7 +74,7 @@ struct SourceData {
     TextBuffer<u8> owned;
     Option<Arc<FontFile>> file;
     Index index{};
-    String name;
+    String name, family;
     Pattern pattern;
     bool variable{};
 
@@ -109,7 +109,9 @@ auto parse_source(SourceData source, ref<str> path) -> Result<SourceData, TextEr
         freetype::open_face(library, face, source.bytes(), source.index, source.allocator());
     if (opened.is_err())
         return Err(opened.unwrap_err());
-    auto name = String::make(string_view(face->family_name ? face->family_name : "Unknown"));
+    if (face->family_name)
+        source.family = String::make(string_view(face->family_name));
+    auto name = face->family_name ? source.family.clone() : String::make(string_view("Unknown"));
     if (face->style_name) {
         name.push_ascii(' ');
         name.push_str(string_view(face->style_name));

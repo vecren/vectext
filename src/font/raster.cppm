@@ -6,6 +6,7 @@ namespace vectext {
 struct Rasterizer final : FontRasterizer {
     Arc<Font> font;
     explicit Rasterizer(Arc<Font> font) : font(rstd::move(font)) {}
+    auto family() const -> ref<str> override { return font->source->data.family.as_str(); }
     auto concurrent_rasterization() const -> bool override { return true; }
     auto supports_raster_options() const -> bool override { return Font::supports_raster_options; }
     auto native_raster_options(GlyphHinting preference, Scalar device_scale) const

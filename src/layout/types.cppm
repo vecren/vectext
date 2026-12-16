@@ -468,6 +468,8 @@ struct CanvasGlyph {
 #endif
 struct FontRasterizer {
     virtual ~FontRasterizer() = default;
+    // The resolved family of the face, or empty if the backend cannot identify it.
+    virtual auto family() const -> ref<str> { return ""_str; }
 #if defined(__wasm32__) && __is_target_os(unknown)
     virtual auto canvas_glyph(Index) const -> Option<CanvasGlyph> { return None(); }
 #endif
@@ -542,6 +544,7 @@ class FontInstance {
     }
     auto id() const -> Serial { return data_->id; }
     auto name() const -> ref<str> { return data_->name.as_str(); }
+    auto family() const -> ref<str> { return data_->rasterizer->family(); }
 #if defined(__wasm32__) && __is_target_os(unknown)
     auto canvas_glyph(Index glyph) const -> Option<CanvasGlyph> {
         return data_->rasterizer->canvas_glyph(glyph);
