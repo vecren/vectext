@@ -44,7 +44,7 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
     }
     Vec<RankedSource> memory;
     for (auto &source : c.sources) {
-        if (!source->application)
+        if (!source->available_by_name())
             continue;
         auto match = same_family(source->data.family.as_str(), request.family);
         rank_source(memory, request, source, match, source->data.pattern.italic);

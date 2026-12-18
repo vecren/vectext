@@ -26,12 +26,15 @@ struct Source {
     Serial id{new_identity()}, revision;
     String path;
     bool application{};
+    FontAccess access;
     Option<FontMetrics> metrics;
     rstd::sync::OnceLock<Vec<FontAxis>> variation_axes;
     Source(platform::SourceData data, String path, bool application, Serial revision,
-           Option<FontMetrics> metrics = {})
+           Option<FontMetrics> metrics = {}, FontAccess access = FontAccess::Collection)
         : data(rstd::move(data)), revision(revision), path(rstd::move(path)),
-          application(application), metrics(metrics) {}
+          application(application), access(access), metrics(metrics) {}
+
+    auto available_by_name() const -> bool { return application && access == FontAccess::Collection; }
 
     auto axes() const -> Result<slice<FontAxis>, TextError> {
         if (auto cached = variation_axes.get())
@@ -327,6 +330,7 @@ auto Font::prepare_design(NativeState &state) const -> Result<hb::hb_font_t *, T
 #if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
 struct FontconfigMatch {
     String family, language;
+    Vec<String> fallbacks;
     Scalar size;
     Option<unsigned> weight;
     bool italic;
@@ -348,6 +352,7 @@ struct FontconfigMatch {
 
     auto matches(const TextRequest &value) const -> bool {
         return family.as_str() == value.family && language.as_str() == value.language &&
+               fallbacks.as_slice() == value.fallback_families &&
                size == value.size && weight == value.requested_weight() && italic == value.italic;
     }
 };

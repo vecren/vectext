@@ -58,7 +58,7 @@ auto FontCollection::add_font(slice<unsigned char> bytes, Index face_index)
     return Ok(empty{});
 }
 #if defined(__wasm32__) && __is_target_os(unknown)
-auto FontCollection::register_font(slice<unsigned char>, Index, Option<FontMetrics>)
+auto FontCollection::register_font(slice<unsigned char>, Index, Option<FontMetrics>, FontAccess)
     -> Result<FontSource, TextError> {
     return Err(TextError::Unsupported);
 }
@@ -67,7 +67,7 @@ auto FontCollection::axes(FontSource) const -> Result<Vec<FontAxis>, TextError> 
 }
 #else
 auto FontCollection::register_font(slice<unsigned char> bytes, Index face_index,
-                                   Option<FontMetrics> metrics) -> Result<FontSource, TextError> {
+                                   Option<FontMetrics> metrics, FontAccess access) -> Result<FontSource, TextError> {
     auto guard = impl_->state.lock().unwrap();
     auto &state = *guard;
     if (metrics.is_some() && !metrics->valid())
@@ -77,7 +77,7 @@ auto FontCollection::register_font(slice<unsigned char> bytes, Index face_index,
     auto owned = TextBuffer<u8>::with_capacity_in(bytes.len(), state.allocator.clone());
     for (auto byte : bytes)
         owned.push(u8(byte));
-    auto added = add_source(state, rstd::move(owned), face_index, String(), true, metrics);
+    auto added = add_source(state, rstd::move(owned), face_index, String(), true, metrics, access);
     if (added.is_err())
         return Err(added.unwrap_err());
     auto source = rstd::move(added).unwrap();

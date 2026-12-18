@@ -6,6 +6,16 @@ using namespace rstd::prelude;
 using namespace rstd::literals;
 
 namespace vectext::detail {
+inline auto validate_name(ref<str> name, usize limit) -> Result<empty, TextError> {
+    if (name->len() > limit)
+        return Err(TextError::Limit);
+    if (!rstd::str_::from_utf8(name->as_bytes()))
+        return Err(TextError::InvalidUtf8);
+    for (auto byte : name->as_bytes())
+        if (byte == u8())
+            return Err(TextError::InvalidValue);
+    return Ok(empty{});
+}
 inline auto valid_font_weight(Option<unsigned> weight) -> bool {
     return !weight || (*weight >= 1 && *weight <= 1000);
 }
@@ -107,6 +117,9 @@ struct TextFontStyle {
     bool bold{}, italic{};
     Option<Scalar> size{};
     Option<unsigned> weight{};
+    ref<str> family{"sans"_str};
+    Option<FontSource> source{};
+    slice<String> fallback_families;
     auto requested_weight() const -> Option<unsigned> {
         return detail::requested_weight(weight, bold);
     }
@@ -118,14 +131,55 @@ struct TextFontSpan {
     Option<bool> bold, italic;
     Option<Scalar> size{}; // Absolute logical pixels; absent keeps the inherited size.
     Option<unsigned> weight{};
+    Option<ref<str>> family{};
+    Option<FontSource> source{};
+    slice<String> fallback_families;
+
+    auto apply(TextFontStyle inherited) const -> TextFontStyle {
+        if (weight || bold.is_some()) {
+            inherited.weight = weight;
+            inherited.bold = !weight && *bold;
+        }
+        if (italic)
+            inherited.italic = *italic;
+        if (size)
+            inherited.size = size;
+        if (family) {
+            inherited.family = *family;
+            inherited.fallback_families = fallback_families;
+        }
+        if (family || source)
+            inherited.source = source;
+        return inherited;
+    }
     auto operator==(const TextFontSpan &) const -> bool = default;
 };
 class TextFontSpans {
+    friend struct TextRequest;
     struct Data {
+        struct Family {
+            String name;
+            Vec<String> fallbacks;
+        };
         String text;
+        Vec<Family> families;
         Vec<TextFontSpan> spans;
         Data(ref<str> text, Vec<TextFontSpan> spans)
-            : text(String::make(text)), spans(rstd::move(spans)) {}
+            : text(String::make(text)), spans(rstd::move(spans)) {
+            usize count{};
+            for (const auto &span : this->spans)
+                if (span.family)
+                    ++count;
+            families.reserve(count);
+            for (auto &span : this->spans) {
+                if (!span.family)
+                    continue;
+                families.push({String::make(*span.family), Vec<String>::from(span.fallback_families)});
+                const auto &owned = families[families.len() - usize(1)];
+                span.family = Some(owned.name.as_str());
+                span.fallback_families = owned.fallbacks.as_slice();
+            }
+        }
     };
     Option<rstd::sync::Arc<Data>> data_;
     TextFontSpans(ref<str> text, Vec<TextFontSpan> spans)
@@ -162,17 +216,8 @@ class TextFontSpans {
                 last = middle;
             else if (byte >= span.range.end)
                 first = middle + usize(1);
-            else {
-                if (span.weight || span.bold.is_some()) {
-                    inherited.weight = span.weight;
-                    inherited.bold = !span.weight && *span.bold;
-                }
-                if (span.italic)
-                    inherited.italic = *span.italic;
-                if (span.size)
-                    inherited.size = span.size;
-                return inherited;
-            }
+            else
+                return span.apply(inherited);
         }
         return inherited;
     }
@@ -361,10 +406,44 @@ struct TextRequest {
     Option<Scalar> tab_stop_distance;
     // OpenType weight (1..1000) overrides bold. An unset regular style keeps the source default.
     Option<unsigned> weight{};
+    slice<String> fallback_families;
     auto requested_weight() const -> Option<unsigned> {
         return detail::requested_weight(weight, bold);
     }
     auto resolved_weight() const -> unsigned { return requested_weight().unwrap_or(400u); }
+    auto font_style() const -> TextFontStyle {
+        return {bold, italic, {}, weight, family, source, fallback_families};
+    }
+
+    void resolve_font_sources(auto lookup) {
+        const auto base = font_style();
+        if (!source)
+            source = lookup(base);
+        const auto spans = font_spans.spans();
+        Vec<TextFontSpan> resolved;
+        for (usize i{}; i < spans.len(); ++i) {
+            const auto &span = spans[i];
+            if (span.source || (base.source && !span.family))
+                continue;
+            const auto style = span.apply(base);
+            if (!span.family && style.italic == base.italic &&
+                style.requested_weight() == base.requested_weight())
+                continue;
+            const auto selected = lookup(style);
+            if (selected == (span.family ? None<FontSource>() : source))
+                continue;
+            if (resolved.is_empty())
+                resolved = Vec<TextFontSpan>::from(spans);
+            resolved[i].source = selected;
+            // An explicit family suppresses inheritance of the paragraph's registered source.
+            if (!selected) {
+                resolved[i].family = Some(ref<str>(base.family));
+                resolved[i].fallback_families = base.fallback_families;
+            }
+        }
+        if (!resolved.is_empty())
+            font_spans = TextFontSpans((*font_spans.data_)->text.as_str(), rstd::move(resolved));
+    }
 };
 struct TextFormat {
     ref<str> family{"sans"_str}, language{"und"_str};

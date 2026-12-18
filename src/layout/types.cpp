@@ -18,12 +18,23 @@ auto TextFontSpans::create(ref<str> text, slice<TextFontSpan> spans)
             usize(span.range.end) > text->len() ||
             !text->is_char_boundary(usize(span.range.start)) ||
             !text->is_char_boundary(usize(span.range.end)) ||
+            (!span.family && !span.fallback_families.is_empty()) ||
             (span.bold.is_none() && span.italic.is_none() && span.size.is_none() &&
-             span.weight.is_none()) ||
+             span.weight.is_none() && !span.family && !span.source) ||
             !detail::valid_font_weight(span.weight) ||
             (span.size && (!finite(*span.size) || (*span.size != 0 && *span.size < 1.0 / 64) ||
                            *span.size > 16384)))
             return Err(TextError::InvalidValue);
+        if (span.family) {
+            auto valid = detail::validate_name(*span.family, usize(4096));
+            if (!valid)
+                return Err(valid.unwrap_err());
+            for (const auto &fallback : span.fallback_families) {
+                auto checked_name = detail::validate_name(fallback.as_str(), usize(4096));
+                if (!checked_name)
+                    return Err(checked_name.unwrap_err());
+            }
+        }
         end = span.range.end;
         if (!checked.is_empty()) {
             auto &previous = checked[checked.len() - usize(1)];

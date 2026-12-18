@@ -221,8 +221,12 @@ auto fontconfig_match(Collection &c, const TextRequest &request)
     };
     // A literal "und" can override the locale's preferred face in Fontconfig.
     const bool has_language = !request.language->is_empty() && request.language != "und"_str;
-    if (!pattern || !add_string(fc::FC_FAMILY, request.family) ||
-        (has_language && !add_string(fc::FC_LANG, request.language)) ||
+    if (!pattern || !add_string(fc::FC_FAMILY, request.family))
+        return Err(TextError::Font);
+    for (const auto &name : request.fallback_families)
+        if (!add_string(fc::FC_FAMILY, name.as_str()))
+            return Err(TextError::Font);
+    if ((has_language && !add_string(fc::FC_LANG, request.language)) ||
         !fc::FcPatternAddDouble(pattern.get(), fc::FC_WEIGHT,
                                 fc::FcWeightFromOpenTypeDouble(request.resolved_weight())) ||
         !fc::FcPatternAddInteger(pattern.get(), fc::FC_SLANT,
@@ -242,7 +246,7 @@ auto fontconfig_match(Collection &c, const TextRequest &request)
         return Err(TextError::Font);
     for (usize i{}; i < c.sources.len(); ++i) {
         auto &source = c.sources[i];
-        if (!source->application)
+        if (!source->available_by_name())
             continue;
         fc::Pattern copy(fc::FcPatternDuplicate(source->data.pattern.get()));
         if (!copy)
@@ -264,6 +268,7 @@ auto fontconfig_match(Collection &c, const TextRequest &request)
     auto match = Arc<FontconfigMatch>::make(FontconfigMatch{
         .family = String::make(request.family),
         .language = String::make(request.language),
+        .fallbacks = Vec<String>::from(request.fallback_families),
         .size = request.size,
         .weight = request.requested_weight(),
         .italic = request.italic,

@@ -34,9 +34,12 @@ auto validate_text(slice<u8> bytes) -> Result<empty, TextError> {
     return Ok(empty{});
 }
 auto validate(TextRequest request, TextLimits limits) -> Result<empty, TextError> {
-    if (request.text->len() > usize(limits.text_bytes) || request.family->len() > usize(4096) ||
-        request.language->len() > usize(128))
+    if (request.text->len() > usize(limits.text_bytes))
         return Err(TextError::Limit);
+    rstd_try(detail::validate_name(request.family, usize(4096)));
+    for (const auto &fallback : request.fallback_families)
+        rstd_try(detail::validate_name(fallback.as_str(), usize(4096)));
+    rstd_try(detail::validate_name(request.language, usize(128)));
     TextFormat format{request.family,    request.language,  request.size,
                       request.direction, request.wrap,      request.bold,
                       request.italic,    request.alignment, request.line_spacing};
@@ -70,14 +73,6 @@ auto validate(TextRequest request, TextLimits limits) -> Result<empty, TextError
     auto text_valid = validate_text(request.text->as_bytes());
     if (text_valid.is_err())
         return text_valid;
-    const ref<str> names[]{request.family, request.language};
-    for (auto value : names) {
-        if (rstd::str_::from_utf8(value->as_bytes()).is_err())
-            return Err(TextError::InvalidUtf8);
-        for (auto byte : value->as_bytes())
-            if (byte == u8())
-                return Err(TextError::InvalidValue);
-    }
     if (request.direction == TextDirection::RightToLeft)
         return Err(TextError::Unsupported);
     if (!request.inline_objects.matches(request.text) ||
@@ -239,26 +234,44 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
     result.data.revision = collection.counters.revision;
     result.data.font_size = Some(Scalar(request.size));
     result.fonts.push(fonts.primary.clone());
-    const TextFontStyle base_style{request.bold, request.italic, {}, request.weight};
+    const auto base_style = request.font_style();
     struct VariantKey {
         Scalar size;
         unsigned weight;
         bool italic;
+        ref<str> family;
+        Option<FontSource> source;
+        slice<String> fallbacks;
         auto operator<(const VariantKey &other) const -> bool {
             if (size != other.size)
                 return size < other.size;
             if (weight != other.weight)
                 return weight < other.weight;
-            return italic < other.italic;
+            if (italic != other.italic)
+                return italic < other.italic;
+            if (family != other.family)
+                return family < other.family;
+            if (fallbacks.len() != other.fallbacks.len())
+                return fallbacks.len() < other.fallbacks.len();
+            for (usize i{}; i < fallbacks.len(); ++i)
+                if (fallbacks[i] != other.fallbacks[i])
+                    return fallbacks[i].as_str() < other.fallbacks[i].as_str();
+            if (!source || !other.source)
+                return !source && other.source.is_some();
+            if (source->collection != other.source->collection)
+                return source->collection < other.source->collection;
+            return source->source < other.source->source;
         }
     };
     rstd::collections::BTreeMap<VariantKey, FontResolver> variants;
     auto resolver_for = [&](TextFontStyle style, Scalar size) -> Result<FontResolver *, TextError> {
         const auto weight = style.requested_weight();
         if (size == request.size && weight == request.requested_weight() &&
-            style.italic == request.italic)
+            style.italic == request.italic && style.family == request.family && style.source == request.source &&
+            style.fallback_families == request.fallback_families)
             return Ok(&fonts);
-        const VariantKey key{size, weight ? *weight : 0u, style.italic};
+        const VariantKey key{size, weight ? *weight : 0u, style.italic, style.family, style.source,
+                             style.fallback_families};
         if (auto cached = variants.get_mut(key))
             return Ok(&**cached);
         auto variant = request;
@@ -266,6 +279,11 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         variant.bold = style.bold;
         variant.weight = style.weight;
         variant.italic = style.italic;
+        variant.family = style.family;
+        variant.fallback_families = style.fallback_families;
+        variant.source = style.source;
+        if (variant.source != request.source)
+            variant.variations = {};
         auto matched = rstd_try(resolver(collection, variant));
         variants.insert(key, rstd::move(matched));
         return Ok(&*variants.get_mut(key).unwrap());

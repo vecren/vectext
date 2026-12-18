@@ -29,7 +29,7 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
     Vec<RankedSource> memory;
     auto family = directwrite::wide(request.family);
     for (auto &source : c.sources) {
-        if (!source->application)
+        if (!source->available_by_name())
             continue;
         auto name = directwrite::wide(source->data.family.as_str());
         auto match = dw::equal_name(name.as_slice().as_raw_ptr(), family.as_slice().as_raw_ptr());

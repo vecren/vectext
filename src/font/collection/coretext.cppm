@@ -35,7 +35,7 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
     if (!family)
         return Err(TextError::Font);
     for (auto &source : c.sources) {
-        if (!source->application)
+        if (!source->available_by_name())
             continue;
         auto name = coretext::cf_string(source->data.family.as_str());
         bool match =
