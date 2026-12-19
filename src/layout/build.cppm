@@ -25,6 +25,11 @@ inline auto exceeds_width(Scalar width, Scalar limit) -> bool {
     // Layout can lose a few bits when an exact-fit width is recovered after adding padding.
     return width > limit && width - limit > __DBL_EPSILON__ * 8 * rstd::cmp::max(Scalar(1), width);
 }
+inline auto alignment_offset(TextAlignment alignment, Scalar extra) -> Scalar {
+    if (alignment == TextAlignment::Right || alignment == TextAlignment::End)
+        return extra;
+    return alignment == TextAlignment::Center ? extra / 2 : 0;
+}
 auto validate_text(slice<u8> bytes) -> Result<empty, TextError> {
     if (rstd::str_::from_utf8(bytes).is_err())
         return Err(TextError::InvalidUtf8);
@@ -54,6 +59,7 @@ auto validate(TextRequest request, TextLimits limits) -> Result<empty, TextError
     format.weight = request.weight;
     if (request.overflow < TextOverflow::Clip ||
         request.overflow > TextOverflow::EllipsisIfSuffixExceedsWidth ||
+        (request.overflow_alignment && !valid_alignment(*request.overflow_alignment)) ||
         request.tabs < TextTabs::Stops || request.tabs > TextTabs::Ignore ||
         request.whitespace < TextWhitespace::Preserve ||
         request.whitespace > TextWhitespace::TrimWrap ||
@@ -658,12 +664,10 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
             line_advance = font_height;
         Scalar x{};
         if (request.width.is_some()) {
-            auto extra = *request.width - width;
-            if (request.alignment == TextAlignment::Right ||
-                request.alignment == TextAlignment::End)
-                x = extra;
-            else if (request.alignment == TextAlignment::Center)
-                x = extra / 2;
+            const auto alignment = exceeds_width(width, *request.width)
+                                       ? request.overflow_alignment.unwrap_or(request.alignment)
+                                       : request.alignment;
+            x = alignment_offset(alignment, *request.width - width);
         }
         TextLine line{.byte_start = byte_start,
                       .byte_end = truncated            ? result.data.hidden->start
@@ -802,12 +806,8 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         usize box_index{};
         for (usize li{}; li < result.data.lines.len(); ++li) {
             auto &line = result.data.lines[li];
-            auto extra = result.data.logical.width - line.logical.width;
-            Scalar shift = request.alignment == TextAlignment::Center ? extra / 2
-                           : request.alignment == TextAlignment::Right ||
-                                   request.alignment == TextAlignment::End
-                               ? extra
-                               : 0;
+            const auto shift =
+                alignment_offset(request.alignment, result.data.logical.width - line.logical.width);
             line.logical.x += shift;
             line.ink.x += shift;
             for (Index i = line.glyph_start; i < line.glyph_end; ++i)

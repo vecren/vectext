@@ -32,6 +32,9 @@ export namespace vectext {
 enum class TextDirection { Auto, LeftToRight, RightToLeft };
 enum class TextWrap { None, Word, WordOrCharacter, Character };
 enum class TextAlignment { Natural, Start, End, Left, Right, Center };
+inline constexpr auto valid_alignment(TextAlignment value) -> bool {
+    return value >= TextAlignment::Natural && value <= TextAlignment::Center;
+}
 enum class TextAffinity { Downstream, Upstream };
 enum class TextSpacingUnit { Logical, Em, PercentEm };
 enum class TextSpacingArithmetic { Double, Float32 };
@@ -408,6 +411,8 @@ struct TextRequest {
     // OpenType weight (1..1000) overrides bold. An unset regular style keeps the source default.
     Option<unsigned> weight{};
     slice<String> fallback_families;
+    // Override alignment only for lines wider than the requested width.
+    Option<TextAlignment> overflow_alignment;
     auto requested_weight() const -> Option<unsigned> {
         return detail::requested_weight(weight, bold);
     }
@@ -492,7 +497,7 @@ struct TextFormat {
                (overflow >= TextOverflow::Clip &&
                 overflow <= TextOverflow::EllipsisIfSuffixExceedsWidth) &&
                (auto_size.is_none() || auto_size->valid()) &&
-               (alignment >= TextAlignment::Natural && alignment <= TextAlignment::Center) &&
+               valid_alignment(alignment) &&
                (direction == TextDirection::Auto || direction == TextDirection::LeftToRight ||
                 direction == TextDirection::RightToLeft) &&
                (wrap == TextWrap::None || wrap == TextWrap::Word ||

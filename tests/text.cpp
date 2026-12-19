@@ -280,6 +280,43 @@ TEST(Vectext, OverflowParagraphAlignment) {
     EXPECT_EQ(unconstrained.lines()[usize()].logical.x, 0);
     EXPECT_TRUE(near(unconstrained.logical_bounds().width, width));
 }
+TEST(Vectext, OverflowAlignmentAppliesPerLine) {
+    auto service = fixed_service();
+    auto text = "A\n\uFFFC\nB"_str;
+    TextInlineObject object{{2, 5}, 90, 30, 0, {0, -30, 90, 30}};
+    auto objects =
+        TextInlineObjects::create(text, slice<TextInlineObject>::from_raw_parts(&object, usize(1)))
+            .unwrap();
+    TextRequest request{.text = text,
+                        .width = Some(30.0),
+                        .alignment = TextAlignment::Center,
+                        .inline_objects = objects,
+                        .overflow_alignment = Some(TextAlignment::Left)};
+    const auto check = [&](Scalar x) {
+        auto layout = service.layout(request).unwrap();
+        ASSERT_EQ(layout.lines().len(), usize(3));
+        for (usize i{}; i < usize(3); i += usize(2)) {
+            const auto &line = layout.lines()[i];
+            EXPECT_TRUE(line.logical.x > 0);
+            EXPECT_TRUE(near(line.logical.x, (30 - line.logical.width) / 2));
+        }
+        EXPECT_EQ(layout.lines()[usize(1)].logical.x, x);
+        ASSERT_EQ(layout.inline_boxes().len(), usize(1));
+        EXPECT_EQ(layout.inline_boxes()[usize()].ink.x, x);
+        EXPECT_EQ(layout.caret(2).unwrap().bounds.x, x);
+        auto boxes = layout.range_boxes({2, 5}).unwrap();
+        ASSERT_EQ(boxes.len(), usize(1));
+        EXPECT_EQ(boxes[usize()].bounds.x, x);
+        EXPECT_EQ(layout.hit({x + 1, layout.lines()[usize(1)].baseline - 1}).unwrap().byte_index, 2u);
+    };
+    check(0);
+    request.overflow_alignment = Some(TextAlignment::Right);
+    check(-60);
+    request.overflow_alignment = None();
+    check(-30);
+    request.overflow_alignment = Some(static_cast<TextAlignment>(100));
+    EXPECT_EQ(service.layout(request).unwrap_err(), TextError::InvalidValue);
+}
 TEST(Vectext, InlineOverflowAlignment) {
     auto service = fixed_service();
     auto text = "A\uFFFCB"_str;
