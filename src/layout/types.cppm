@@ -174,7 +174,8 @@ class TextFontSpans {
             for (auto &span : this->spans) {
                 if (!span.family)
                     continue;
-                families.push({String::make(*span.family), Vec<String>::from(span.fallback_families)});
+                families.push(
+                    {String::make(*span.family), Vec<String>::from(span.fallback_families)});
                 const auto &owned = families[families.len() - usize(1)];
                 span.family = Some(owned.name.as_str());
                 span.fallback_families = owned.fallbacks.as_slice();

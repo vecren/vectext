@@ -67,7 +67,8 @@ auto FontCollection::axes(FontSource) const -> Result<Vec<FontAxis>, TextError> 
 }
 #else
 auto FontCollection::register_font(slice<unsigned char> bytes, Index face_index,
-                                   Option<FontMetrics> metrics, FontAccess access) -> Result<FontSource, TextError> {
+                                   Option<FontMetrics> metrics, FontAccess access)
+    -> Result<FontSource, TextError> {
     auto guard = impl_->state.lock().unwrap();
     auto &state = *guard;
     if (metrics.is_some() && !metrics->valid())

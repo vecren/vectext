@@ -39,7 +39,8 @@ auto rank_source(Vec<RankedSource> &memory, const TextRequest &request, const Ar
     memory.insert(position, RankedSource{family_match, rank, source.clone()});
 }
 auto retain_source(Collection &c, platform::SourceData data, String path, bool application,
-                   Option<FontMetrics> metrics = {}, FontAccess access = FontAccess::Collection) -> Arc<Source> {
+                   Option<FontMetrics> metrics = {}, FontAccess access = FontAccess::Collection)
+    -> Arc<Source> {
     auto source = Arc<Source>::make_in(c.allocator.clone(), rstd::move(data), rstd::move(path),
                                        application, c.counters.revision, metrics, access);
     c.all_sources.push(source.downgrade());
@@ -56,7 +57,7 @@ auto add_source(Collection &c, TextBuffer<u8> bytes, Index index, String path, b
     auto parsed = platform::parse_source(c.config, rstd::move(bytes), index, path.as_str());
     if (parsed.is_err())
         return Err(parsed.unwrap_err());
-    return Ok(
-        retain_source(c, rstd::move(parsed).unwrap(), rstd::move(path), application, metrics, access));
+    return Ok(retain_source(c, rstd::move(parsed).unwrap(), rstd::move(path), application, metrics,
+                            access));
 }
 } // namespace vectext

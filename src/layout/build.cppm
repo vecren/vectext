@@ -267,11 +267,11 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
     auto resolver_for = [&](TextFontStyle style, Scalar size) -> Result<FontResolver *, TextError> {
         const auto weight = style.requested_weight();
         if (size == request.size && weight == request.requested_weight() &&
-            style.italic == request.italic && style.family == request.family && style.source == request.source &&
-            style.fallback_families == request.fallback_families)
+            style.italic == request.italic && style.family == request.family &&
+            style.source == request.source && style.fallback_families == request.fallback_families)
             return Ok(&fonts);
-        const VariantKey key{size, weight ? *weight : 0u, style.italic, style.family, style.source,
-                             style.fallback_families};
+        const VariantKey key{size,         weight ? *weight : 0u, style.italic,
+                             style.family, style.source,          style.fallback_families};
         if (auto cached = variants.get_mut(key))
             return Ok(&**cached);
         auto variant = request;

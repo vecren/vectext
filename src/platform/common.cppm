@@ -42,7 +42,8 @@ inline auto bitmap_color(Index width, Index height, const unsigned char *bytes,
             for (int channel = 0; channel < 3; ++channel) {
                 const auto normalized = format == BitmapFormat::StraightRGBA
                                             ? Scalar(pixel[channel]) / 255
-                                            : alpha ? Scalar(pixel[2 - channel]) / alpha : 0;
+                                        : alpha ? Scalar(pixel[2 - channel]) / alpha
+                                                : 0;
                 const auto srgb = normalized > 1 ? 1 : normalized;
                 const auto linear = srgb <= .04045
                                         ? srgb / 12.92

@@ -193,7 +193,8 @@ auto shape_characters(slice<Character> source, const TextRequest &request, slice
         cluster.glyph = measured.glyph;
         cluster.advance = measured.metrics.advance;
         cluster.ink = measured.metrics.ink;
-        if (output.glyphs.len() >= usize(limit)) return Err(TextError::Limit);
+        if (output.glyphs.len() >= usize(limit))
+            return Err(TextError::Limit);
         cluster.glyph_begin = Index(output.glyphs.len().to_primitive());
         cluster.glyph_end = cluster.glyph_begin + 1;
         output.glyphs.push({cluster.glyph, cluster.advance, {}});

@@ -34,7 +34,9 @@ struct Source {
         : data(rstd::move(data)), revision(revision), path(rstd::move(path)),
           application(application), access(access), metrics(metrics) {}
 
-    auto available_by_name() const -> bool { return application && access == FontAccess::Collection; }
+    auto available_by_name() const -> bool {
+        return application && access == FontAccess::Collection;
+    }
 
     auto axes() const -> Result<slice<FontAxis>, TextError> {
         if (auto cached = variation_axes.get())
@@ -352,8 +354,8 @@ struct FontconfigMatch {
 
     auto matches(const TextRequest &value) const -> bool {
         return family.as_str() == value.family && language.as_str() == value.language &&
-               fallbacks.as_slice() == value.fallback_families &&
-               size == value.size && weight == value.requested_weight() && italic == value.italic;
+               fallbacks.as_slice() == value.fallback_families && size == value.size &&
+               weight == value.requested_weight() && italic == value.italic;
     }
 };
 #endif
@@ -444,9 +446,9 @@ struct Collection {
                    instance->variations.as_slice() == variations.as_slice();
         };
         return fonts.resolve(limits, counters, matches, [&] {
-            return Arc<Font>::make_in(
-                allocator.clone(), rstd::move(source), size, counters.revision, limits, embolden,
-                rstd::move(variations), raster_defaults, allocator.clone());
+            return Arc<Font>::make_in(allocator.clone(), rstd::move(source), size,
+                                      counters.revision, limits, embolden, rstd::move(variations),
+                                      raster_defaults, allocator.clone());
         });
     }
 };
