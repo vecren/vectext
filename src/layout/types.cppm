@@ -378,6 +378,10 @@ enum class GlyphHinting { None, Light, Default, Medium, Full };
 inline constexpr auto valid_hinting(GlyphHinting value) -> bool {
     return value >= GlyphHinting::None && value <= GlyphHinting::Full;
 }
+// Insets apply to lines starting above bottom in paragraph coordinates.
+struct TextLineBand {
+    Scalar bottom, left, right;
+};
 struct TextRequest {
     ref<str> text{""_str}, family{"sans"_str}, language{"und"_str};
     Scalar size{16};
@@ -420,6 +424,9 @@ struct TextRequest {
     slice<String> fallback_families;
     // Override alignment only for lines wider than the requested width.
     Option<TextAlignment> overflow_alignment;
+    slice<TextLineBand> line_bands;
+    Scalar first_line_indent{};
+    bool indent_right{}, trailing_empty_line{true};
     auto requested_weight() const -> Option<unsigned> {
         return detail::requested_weight(weight, bold);
     }

@@ -76,6 +76,17 @@ auto validate(TextRequest request, TextLimits limits) -> Result<empty, TextError
         (request.height.is_some() && *request.height > 1048576) ||
         (request.width.is_some() && *request.width > 1048576))
         return Err(TextError::Limit);
+    if (!finite(request.first_line_indent) || (!request.width && !request.line_bands.is_empty()))
+        return Err(TextError::InvalidValue);
+    if (__builtin_fabs(request.first_line_indent) > 1048576)
+        return Err(TextError::Limit);
+    Scalar bottom{};
+    for (const auto &band : request.line_bands) {
+        if (!finite(band.left) || !finite(band.right) || !finite(band.bottom) || band.left < 0 ||
+            band.right < 0 || band.bottom <= bottom)
+            return Err(TextError::InvalidValue);
+        bottom = band.bottom;
+    }
     auto text_valid = validate_text(request.text->as_bytes());
     if (text_valid.is_err())
         return text_valid;
@@ -441,7 +452,16 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
     bool finished{};
     TextBuffer<Scalar> complete_widths(allocator.clone());
     TextBuffer<Character> visible(allocator.clone());
+    usize band{};
     while (!finished) {
+        while (band < request.line_bands.len() && request.line_bands[band].bottom <= y)
+            ++band;
+        const auto inset =
+            band < request.line_bands.len() ? request.line_bands[band] : TextLineBand{};
+        const auto indent = result.data.lines.is_empty() ? request.first_line_indent : 0.;
+        const auto limit = request.width.unwrap_or(0.) - inset.left - inset.right - indent;
+        const bool narrowed = inset.left > 0 || inset.right > 0;
+        bool retry{};
         usize end = start, last_break = start;
         Scalar width{};
         while (end < chars.len() && !chars[end].newline) {
@@ -456,10 +476,15 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
 
             const bool trailing_space =
                 trim && trimmable(end) && cluster < chars.len() && !chars[cluster].newline;
-            bool overflow = wrap && !trailing_space && exceeds_width(visible_width, *request.width);
+            bool overflow = wrap && !trailing_space && exceeds_width(visible_width, limit);
             if (overflow && (unsafe_edge(start) || unsafe_edge(cluster))) {
                 auto candidate = rstd_try(reshape(start, cluster));
-                overflow = exceeds_width(measure(candidate.characters.as_slice()), *request.width);
+                overflow = exceeds_width(measure(candidate.characters.as_slice()), limit);
+            }
+            // Try the next available interval before breaking an unbreakable first item.
+            if (overflow && narrowed && last_break == start && (end == start || !character_wrap)) {
+                retry = true;
+                break;
             }
             if (overflow && end > start) {
                 if (last_break > start) {
@@ -480,6 +505,10 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                     break;
             }
         }
+        if (retry) {
+            y = inset.bottom;
+            continue;
+        }
         const bool last_line =
             request.max_lines && result.data.lines.len() + usize(1) == usize(request.max_lines);
         bool clipped{};
@@ -498,7 +527,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         bool width_elide{};
         bool needs_suffix_mark{};
         const bool marker_fits =
-            !conditional_ellipsis || !want_dots || !exceeds_width(dot.advance, *request.width);
+            !conditional_ellipsis || !want_dots || !exceeds_width(dot.advance, limit);
         if (conditional_ellipsis && want_dots && visible_end > start &&
             (last_line || (result.data.lines.is_empty() && end == chars.len()))) {
             auto source_part = [&](usize end) {
@@ -511,7 +540,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                 displayed_width = measure(candidate.characters.as_slice());
             } else
                 displayed_width = measure(source_part(visible_end));
-            width_elide = exceeds_width(displayed_width, *request.width);
+            width_elide = exceeds_width(displayed_width, limit);
             needs_suffix_mark = width_elide;
             if (!width_elide && clipped) {
                 Scalar suffix_width{};
@@ -520,7 +549,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                     suffix_width = measure_suffix(suffix.characters.as_slice());
                 } else
                     suffix_width = measure_suffix(source_part(chars.len()));
-                needs_suffix_mark = exceeds_width(suffix_width, *request.width);
+                needs_suffix_mark = exceeds_width(suffix_width, limit);
             }
             if (needs_suffix_mark && !marker_fits)
                 visible_end = start;
@@ -555,7 +584,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
             }
             if (dots)
                 actual += dot_count * dot.advance + (dot_count - 1) * dot.tracking;
-            if (!exceeds_width(actual, *request.width))
+            if (!exceeds_width(actual, limit))
                 break;
             auto earlier = visible_end;
             while (earlier > start) {
@@ -673,12 +702,12 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         else if (request.line_height.is_none() &&
                  request.line_advance == TextLineAdvance::FontHeight && !object_expands)
             line_advance = rstd::cmp::max(font_height, line_height);
-        Scalar x{};
+        Scalar x = inset.left + (request.indent_right ? 0. : indent);
         if (request.width.is_some()) {
-            const auto alignment = exceeds_width(width, *request.width)
+            const auto alignment = exceeds_width(width, limit)
                                        ? request.overflow_alignment.unwrap_or(request.alignment)
                                        : request.alignment;
-            x = alignment_offset(alignment, *request.width - width);
+            x += alignment_offset(alignment, limit - width);
         }
         TextLine line{.byte_start = byte_start,
                       .byte_end = truncated            ? result.data.hidden->start
@@ -775,6 +804,10 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         if (!truncated && end < chars.len() && chars[end].code == '\r' &&
             chars[end].end - chars[end].begin == 2)
             query->stops.push(Stop{chars[end].begin + 1, x + width});
+        const bool final_break = !request.trailing_empty_line && !truncated &&
+                                 next_start + usize(1) == chars.len() && chars[next_start].newline;
+        if (final_break)
+            query->stops.push(Stop{chars[next_start].end, x + width});
         auto bottom = y + height;
         if (!query->lines.is_empty())
             bottom = rstd::cmp::max(bottom, query->lines.last().unwrap()->maximum_bottom);
@@ -783,6 +816,8 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         unite(result.data.ink, line.ink);
         if (result.data.lines.is_empty()) {
             result.data.logical = line.logical;
+            result.data.logical.y = 0;
+            result.data.logical.height = bottom;
             result.data.baseline = line.baseline;
         } else {
             auto left = result.data.logical.x < x ? result.data.logical.x : x;
@@ -796,7 +831,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         if (!finite(y) || y > 1048576 || width > 1048576)
             return Err(TextError::Limit);
         end = next_start;
-        if (truncated || end == chars.len())
+        if (truncated || end == chars.len() || final_break)
             finished = true;
         else if (chars[end].newline) {
             byte_start = chars[end].end;
