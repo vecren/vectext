@@ -4,6 +4,19 @@ import :platform;
 import :types;
 using namespace rstd::prelude;
 namespace vectext {
+auto same_family(ref<str> a, ref<str> b) -> bool {
+    if (a->len() != b->len())
+        return false;
+    auto lower = [](u8 value) {
+        auto scalar = value.to_primitive();
+        return scalar >= 'A' && scalar <= 'Z' ? scalar + ('a' - 'A') : scalar;
+    };
+    for (usize i{}; i < a->len(); ++i)
+        if (lower(a->as_bytes()[i]) != lower(b->as_bytes()[i]))
+            return false;
+    return true;
+}
+
 // CSS Fonts 4 searches the preferred side first, with a special order from 400 to 500.
 constexpr auto weight_rank(unsigned requested, unsigned available) -> unsigned {
     if (requested < 400)

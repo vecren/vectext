@@ -63,6 +63,8 @@ auto validate(TextRequest request, TextLimits limits) -> Result<empty, TextError
         request.tabs < TextTabs::Stops || request.tabs > TextTabs::Ignore ||
         request.whitespace < TextWhitespace::Preserve ||
         request.whitespace > TextWhitespace::TrimWrap ||
+        request.line_break_policy < TextLineBreakPolicy::Unicode ||
+        request.line_break_policy > TextLineBreakPolicy::Web ||
         request.invalid_text < InvalidText::Reject || request.invalid_text > InvalidText::Replace)
         return Err(TextError::InvalidValue);
     if ((request.size != 0 && request.size < 1.0 / 64) || !format.valid() ||
@@ -102,6 +104,28 @@ struct PreparedText {
     TextBuffer<Character> characters;
     TextBoundaries boundaries;
 };
+
+// Browser compatibility rules for printable ASCII pairs, including hyphens in identifiers.
+constexpr auto web_ascii_break(Index prior, Index left, Index right) -> bool {
+    const auto digit = [](Index c) { return c >= '0' && c <= '9'; };
+    const auto alphanumeric = [&](Index c) {
+        return digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    };
+    if (left == '-' || left == '?') {
+        if (left == '-' && digit(right))
+            return alphanumeric(prior);
+        if ((left == '-' && right == '$') || (left == '?' && (right == '"' || right == '\'')))
+            return false;
+        return right != '!' && right != ')' && right != ',' && right != '.' && right != '/' &&
+               right != ':' && right != ';' && right != '?' && right != ']' && right != '}';
+    }
+    if (right != '(' && right != '<' && right != '[' && right != '{')
+        return false;
+    return !alphanumeric(left) && left != '$' && left != '\'' && left != '(' && left != '/' &&
+           left != '<' && left != '@' && left != '[' && left != '^' && left != '_' && left != '`' &&
+           left != '{' && left != 0x7f;
+}
+
 auto prepare_text(TextRequest request, TextLimits limits, const TextAllocator &allocator)
     -> Result<PreparedText, TextError> {
     auto input = request.bytes.is_some() ? *request.bytes : request.text->as_bytes();
@@ -197,14 +221,49 @@ auto prepare_text(TextRequest request, TextLimits limits, const TextAllocator &a
         } else {
             TextBuffer<unsigned> points(allocator.clone());
             points.reserve(chars.len());
-            for (const auto &character : chars)
+            // Inline box edges have advances but must not introduce object break opportunities.
+            TextBuffer<Index> ends(allocator.clone());
+            auto objects = request.inline_objects.objects();
+            bool attached{};
+            for (const auto &object : objects)
+                attached |= object.edge != TextInlineEdge::None;
+            if (attached)
+                ends.reserve(chars.len());
+            usize object{};
+            for (usize i{}; i < chars.len(); ++i) {
+                const auto &character = chars[i];
+                if (attached) {
+                    if (object < objects.len() && objects[object].range.start == character.begin) {
+                        const auto edge = objects[object++].edge;
+                        if (edge == TextInlineEdge::End && !ends.is_empty())
+                            ends[ends.len() - usize(1)] = Index(i.to_primitive());
+                        if (edge != TextInlineEdge::None)
+                            continue;
+                    }
+                    ends.push(Index(i.to_primitive()));
+                }
                 points.push(unsigned(character.code));
+            }
+            auto boundary = [&](usize i) -> Character & {
+                return chars[attached ? usize(ends[i]) : i];
+            };
             auto breaks = liunicode::line_breaks(points.as_slice());
             if (breaks.is_err())
                 return Err(TextError::InvalidValue);
             for (auto position : breaks.unwrap()) {
-                auto &character = chars[position - usize(1)];
+                auto &character = boundary(position - usize(1));
                 character.soft_break = character.cluster_end;
+            }
+            if (request.line_break_policy == TextLineBreakPolicy::Web) {
+                for (usize i{1}; i < points.len(); ++i) {
+                    const auto left = points[i - usize(1)], right = points[i];
+                    if (left < '!' || left > 0x7f || right < '!' || right > 0x7f)
+                        continue;
+                    const auto prior = i > usize(1) ? points[i - usize(2)] : 0;
+                    auto &character = boundary(i - usize(1));
+                    character.soft_break =
+                        character.cluster_end && web_ascii_break(prior, left, right);
+                }
             }
         }
     }
@@ -442,6 +501,18 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                (index == usize() || chars[index - usize(1)].cluster_end);
     };
     const bool wrap = request.width && request.wrap != TextWrap::None;
+    auto can_wrap_after = [&](usize i) {
+        const auto &left = chars[i];
+        if (!left.cluster_end)
+            return false;
+        if (objects.is_empty() || i + usize(1) == chars.len() || chars[i + usize(1)].newline)
+            return true;
+        const auto &right = chars[i + usize(1)];
+        return (left.object == ~Index{} ||
+                objects[usize(left.object)].edge != TextInlineEdge::Start) &&
+               (right.object == ~Index{} ||
+                objects[usize(right.object)].edge != TextInlineEdge::End);
+    };
     const bool character_wrap = request.wrap == TextWrap::Character;
     const bool trim = request.whitespace == TextWhitespace::TrimWrap;
     const auto spans = request.font_spans.spans();
@@ -472,7 +543,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                 const auto &character = chars[cluster++];
                 visible_width = next + advance(character, next, false);
                 next += advance(character, next);
-            } while (!chars[cluster - usize(1)].cluster_end);
+            } while (!can_wrap_after(cluster - usize(1)));
 
             const bool trailing_space =
                 trim && trimmable(end) && cluster < chars.len() && !chars[cluster].newline;
@@ -589,7 +660,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
             auto earlier = visible_end;
             while (earlier > start) {
                 --earlier;
-                if ((earlier == start || chars[earlier - usize(1)].cluster_end) &&
+                if ((earlier == start || can_wrap_after(earlier - usize(1))) &&
                     (dots || character_wrap ||
                      (earlier > start && chars[earlier - usize(1)].soft_break)))
                     break;
@@ -598,7 +669,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                 if (request.wrap != TextWrap::WordOrCharacter)
                     break;
                 earlier = visible_end - usize(1);
-                while (earlier > start && !chars[earlier - usize(1)].cluster_end)
+                while (earlier > start && !can_wrap_after(earlier - usize(1)))
                     --earlier;
                 if (earlier == start)
                     break;

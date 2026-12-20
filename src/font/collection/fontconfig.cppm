@@ -56,6 +56,17 @@ auto font_sets(Collection &c, const FontconfigMatch &match, fc::FcFontSet *(&set
     return count;
 }
 
+auto primary_pattern(Collection &c, const FontconfigMatch &match) -> fc::FcPattern * {
+    if (!match.primary) {
+        fc::FcFontSet *sets[3];
+        const auto count = font_sets(c, match, sets);
+        fc::FcResult status;
+        match.primary.reset(
+            fc::FcFontSetMatch(c.config.get(), sets, count, match.request->get(), &status));
+    }
+    return match.primary.get();
+}
+
 auto load_candidate_font(Collection &c, Candidate &candidate, Scalar size, Option<unsigned> weight,
                          slice<FontVariation> variations) -> Result<empty, TextError>;
 
@@ -121,15 +132,8 @@ struct FontconfigCandidates {
     auto primary(Collection &c) -> Result<Candidate *, TextError> {
         if (selected_primary)
             return Ok(&*selected_primary);
-        if (!match->primary) {
-            fc::FcFontSet *sets[3];
-            const auto count = font_sets(c, *match, sets);
-            fc::FcResult status;
-            match->primary.reset(
-                fc::FcFontSetMatch(c.config.get(), sets, count, match->request->get(), &status));
-        }
-        if (match->primary) {
-            selected_primary = rstd_try(matched_candidate(c, match->primary.get(), true));
+        if (auto *pattern = primary_pattern(c, *match)) {
+            selected_primary = rstd_try(matched_candidate(c, pattern, true));
             if (selected_primary)
                 return Ok(&*selected_primary);
         }
@@ -219,12 +223,23 @@ auto fontconfig_match(Collection &c, const TextRequest &request)
             pattern.get(), key,
             reinterpret_cast<const fc::FcChar8 *>(buffer.as_slice().as_raw_ptr()));
     };
+    auto add_family = [&](ref<str> family) {
+        if (c.system && same_family(family, "system-ui"_str)) {
+            // A weak generic can lose to a later named fallback. Bind the default UI family first.
+            auto base = fontconfig_match(c, {.family = "sans"_str, .language = request.language});
+            auto *face = base ? primary_pattern(c, **base) : nullptr;
+            fc::FcChar8 *name{};
+            if (face && fc::FcPatternGetString(face, fc::FC_FAMILY, 0, &name) == fc::FcResultMatch)
+                return fc::FcPatternAddString(pattern.get(), fc::FC_FAMILY, name);
+        }
+        return add_string(fc::FC_FAMILY, family);
+    };
     // A literal "und" can override the locale's preferred face in Fontconfig.
     const bool has_language = !request.language->is_empty() && request.language != "und"_str;
-    if (!pattern || !add_string(fc::FC_FAMILY, request.family))
+    if (!pattern || !add_family(request.family))
         return Err(TextError::Font);
     for (const auto &name : request.fallback_families)
-        if (!add_string(fc::FC_FAMILY, name.as_str()))
+        if (!add_family(name.as_str()))
             return Err(TextError::Font);
     if ((has_language && !add_string(fc::FC_LANG, request.language)) ||
         !fc::FcPatternAddDouble(pattern.get(), fc::FC_WEIGHT,

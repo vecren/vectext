@@ -31,6 +31,7 @@ export namespace vectext {
 
 enum class TextDirection { Auto, LeftToRight, RightToLeft };
 enum class TextWrap { None, Word, WordOrCharacter, Character };
+enum class TextLineBreakPolicy { Unicode, Web };
 enum class TextAlignment { Natural, Start, End, Left, Right, Center };
 inline constexpr auto valid_alignment(TextAlignment value) -> bool {
     return value >= TextAlignment::Natural && value <= TextAlignment::Center;
@@ -234,15 +235,18 @@ class TextFontSpans {
     }
 };
 enum class TextInlineUnit { Logical, Em };
+enum class TextInlineEdge { None, Start, End };
 struct TextInlineObject {
     TextRange range;
     Scalar advance{}, ascent{}, descent{};
     Rect ink;
     TextInlineUnit unit{TextInlineUnit::Logical};
+    TextInlineEdge edge{TextInlineEdge::None};
     auto valid() const -> bool {
         return finite(advance) && advance >= 0 && finite(ascent) && ascent >= 0 &&
                finite(descent) && descent >= 0 && ink.valid() &&
-               (unit == TextInlineUnit::Logical || unit == TextInlineUnit::Em);
+               (unit == TextInlineUnit::Logical || unit == TextInlineUnit::Em) &&
+               edge >= TextInlineEdge::None && edge <= TextInlineEdge::End;
     }
     auto scaled(Scalar em) const -> Result<TextInlineObject, TextError> {
         if (!valid() || !finite(em) || em < 0)
@@ -253,7 +257,9 @@ struct TextInlineObject {
             advance * factor,
             ascent * factor,
             descent * factor,
-            {ink.x * factor, ink.y * factor, ink.width * factor, ink.height * factor}};
+            {ink.x * factor, ink.y * factor, ink.width * factor, ink.height * factor},
+            TextInlineUnit::Logical,
+            edge};
         if (!result.valid() || result.advance > 1048576 ||
             result.ascent + result.descent > 1048576 || __builtin_fabs(result.ink.x) > 1048576 ||
             __builtin_fabs(result.ink.y) > 1048576 || result.ink.width > 1048576 ||
@@ -427,6 +433,7 @@ struct TextRequest {
     slice<TextLineBand> line_bands;
     Scalar first_line_indent{};
     bool indent_right{}, trailing_empty_line{true};
+    TextLineBreakPolicy line_break_policy{TextLineBreakPolicy::Unicode};
     auto requested_weight() const -> Option<unsigned> {
         return detail::requested_weight(weight, bold);
     }
