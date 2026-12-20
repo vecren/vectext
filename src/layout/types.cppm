@@ -137,6 +137,7 @@ struct TextFontSpan {
     Option<ref<str>> family{};
     Option<FontSource> source{};
     slice<String> fallback_families;
+    Scalar min_line_height{}; // Applies only to lines containing visible text from this range.
 
     auto apply(TextFontStyle inherited) const -> TextFontStyle {
         if (weight || bold.is_some()) {
@@ -496,8 +497,7 @@ struct TextFormat {
                valid_hinting(hinting) &&
                (overflow >= TextOverflow::Clip &&
                 overflow <= TextOverflow::EllipsisIfSuffixExceedsWidth) &&
-               (auto_size.is_none() || auto_size->valid()) &&
-               valid_alignment(alignment) &&
+               (auto_size.is_none() || auto_size->valid()) && valid_alignment(alignment) &&
                (direction == TextDirection::Auto || direction == TextDirection::LeftToRight ||
                 direction == TextDirection::RightToLeft) &&
                (wrap == TextWrap::None || wrap == TextWrap::Word ||

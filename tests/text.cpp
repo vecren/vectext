@@ -307,7 +307,8 @@ TEST(Vectext, OverflowAlignmentAppliesPerLine) {
         auto boxes = layout.range_boxes({2, 5}).unwrap();
         ASSERT_EQ(boxes.len(), usize(1));
         EXPECT_EQ(boxes[usize()].bounds.x, x);
-        EXPECT_EQ(layout.hit({x + 1, layout.lines()[usize(1)].baseline - 1}).unwrap().byte_index, 2u);
+        EXPECT_EQ(layout.hit({x + 1, layout.lines()[usize(1)].baseline - 1}).unwrap().byte_index,
+                  2u);
     };
     check(0);
     request.overflow_alignment = Some(TextAlignment::Right);

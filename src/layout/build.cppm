@@ -432,6 +432,8 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
     const bool wrap = request.width && request.wrap != TextWrap::None;
     const bool character_wrap = request.wrap == TextWrap::Character;
     const bool trim = request.whitespace == TextWhitespace::TrimWrap;
+    const auto spans = request.font_spans.spans();
+    usize first_span{};
     usize start{};
     Index byte_start{};
     Scalar y{};
@@ -646,9 +648,17 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         const Scalar font_height = height;
         if (height < ascent + descent)
             height = ascent + descent;
+        auto line_height = request.line_height.unwrap_or(0.);
+        while (first_span < spans.len() && spans[first_span].range.end <= byte_start)
+            ++first_span;
+        if (visible_end > start) {
+            const auto byte_end = chars[visible_end - usize(1)].end;
+            for (auto i = first_span; i < spans.len() && spans[i].range.start < byte_end; ++i)
+                line_height = rstd::cmp::max(line_height, spans[i].min_line_height);
+        }
         Scalar top_leading{};
-        if (request.line_height.is_some()) {
-            const auto target = rstd::cmp::max(height, *request.line_height);
+        if (line_height > 0) {
+            const auto target = rstd::cmp::max(height, line_height);
             const auto leading = target - height;
             if (request.line_height_alignment == TextLineHeightAlignment::Center)
                 top_leading = leading / 2;
@@ -658,10 +668,10 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         }
         Scalar line_advance = height;
         if (request.line_advance == TextLineAdvance::FixedHeight)
-            line_advance = *request.line_height;
+            line_advance = line_height;
         else if (request.line_height.is_none() &&
                  request.line_advance == TextLineAdvance::FontHeight && !object_expands)
-            line_advance = font_height;
+            line_advance = rstd::cmp::max(font_height, line_height);
         Scalar x{};
         if (request.width.is_some()) {
             const auto alignment = exceeds_width(width, *request.width)
