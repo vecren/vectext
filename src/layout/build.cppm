@@ -239,6 +239,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
     result.data.line_breaks = request.line_breaks;
     result.data.revision = collection.counters.revision;
     result.data.font_size = Some(Scalar(request.size));
+    result.data.primary_widths = fonts.primary->widths;
     result.fonts.push(fonts.primary.clone());
     const auto base_style = request.font_style();
     struct VariantKey {
@@ -605,17 +606,19 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
             return Err(TextError::Limit);
         width = 0;
         auto &first = result.fonts[usize()];
-        bool use_base_metrics =
-            request.line_metrics == TextLineMetrics::PrimaryFont || visible.is_empty();
+        const bool primary_only = request.line_metrics == TextLineMetrics::PrimaryFont ||
+                                  request.line_metrics == TextLineMetrics::RoundedPrimaryFont;
+        bool use_base_metrics = primary_only || visible.is_empty();
         if (!use_base_metrics)
             for (const auto &character : visible)
                 if (!character.size_override) {
                     use_base_metrics = true;
                     break;
                 }
-        Scalar ascent = use_base_metrics ? first->ascent : 0;
-        Scalar descent = use_base_metrics ? first->descent : 0;
-        Scalar height = use_base_metrics ? first->height : 0;
+        const auto base = first->line_extents(request.line_metrics);
+        Scalar ascent = use_base_metrics ? base.ascent : 0;
+        Scalar descent = use_base_metrics ? base.descent : 0;
+        Scalar height = use_base_metrics ? base.height : 0;
         Scalar object_ascent{}, object_descent{};
         for (usize i{}; i < visible.len(); ++i) {
             auto &c = visible[i];
@@ -631,15 +634,12 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                 if (!c.size_override)
                     continue;
             }
-            if (request.line_metrics == TextLineMetrics::PrimaryFont)
+            if (primary_only)
                 continue;
-            auto &font = result.fonts[usize(c.font)];
-            if (font->ascent > ascent)
-                ascent = font->ascent;
-            if (font->descent > descent)
-                descent = font->descent;
-            if (font->height > height)
-                height = font->height;
+            const auto metrics = result.fonts[usize(c.font)]->line_extents(request.line_metrics);
+            ascent = rstd::cmp::max(ascent, metrics.ascent);
+            descent = rstd::cmp::max(descent, metrics.descent);
+            height = rstd::cmp::max(height, metrics.height);
         }
         const bool object_expands = object_ascent > ascent || object_descent > descent;
         ascent = rstd::cmp::max(ascent, object_ascent);

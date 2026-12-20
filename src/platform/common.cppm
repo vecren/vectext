@@ -12,6 +12,9 @@ struct GlyphMetrics {
     Scalar advance{};
     Rect ink;
 };
+struct LineExtents {
+    Scalar ascent{}, descent{}, height{};
+};
 inline auto color_bitmap_fits(Index width, Index height, const TextLimits &limits) -> bool {
     return width <= limits.bitmap_extent && height <= limits.bitmap_extent &&
            (!height ||

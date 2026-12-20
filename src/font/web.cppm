@@ -53,6 +53,8 @@ struct Font {
     Serial id{new_identity()}, revision;
     String family, css;
     Scalar size{}, ascent{}, descent{}, height{};
+    FontWidths widths;
+    auto line_extents(TextLineMetrics) const -> LineExtents { return {ascent, descent, height}; }
     TextAllocator allocator;
     TextLimits limits;
     platform::Config canvas;

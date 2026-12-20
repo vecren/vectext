@@ -120,7 +120,9 @@ struct Font {
     };
     Arc<Source> source;
     rstd::sync::Mutex<NativeState> native;
-    Scalar size{}, ascent{}, descent{}, height{};
+    Scalar size{};
+    LineExtents extents, rounded_extents;
+    FontWidths widths;
     bool embolden{}, color_capable{};
     Serial id{new_identity()}, revision{};
     TextLimits limits;
@@ -158,13 +160,42 @@ struct Font {
 #if !__is_target_environment(android)
         state->bold_advance = embolden ? size / 24 : 0;
 #endif
-        ascent = source->metrics.is_some() ? source->metrics->ascent * size : face.ascent;
-        descent = source->metrics.is_some() ? source->metrics->descent * size : face.descent;
-        height = source->metrics.is_some() ? source->metrics->height * size : face.height;
+        const auto ascent =
+            source->metrics.is_some() ? source->metrics->ascent * size : face.ascent;
+        const auto descent =
+            source->metrics.is_some() ? source->metrics->descent * size : face.descent;
+        const auto height =
+            source->metrics.is_some() ? source->metrics->height * size : face.height;
         if (!finite(ascent) || !finite(descent) || !finite(height) || ascent < 0 || descent < 0 ||
             height <= 0)
             return Err(TextError::Font);
+        extents = {ascent, descent, height};
+        auto design = source->metrics;
+        [&]<class Native>(const Native &native) {
+            if constexpr (requires { native.design_metrics(); })
+                if (!design)
+                    design = native.design_metrics();
+            if constexpr (requires { native.character_widths(); })
+                widths = native.character_widths();
+        }(face);
+        if (const auto zero = face.glyph('0'))
+            if (auto measured = face.measure(zero))
+                widths.zero = measured->advance;
+        rounded_extents = extents;
+        if (design) {
+            const auto above = __builtin_round(design->ascent * size);
+            const auto below = __builtin_round(design->descent * size);
+            const auto gap =
+                __builtin_round((design->height - design->ascent - design->descent) * size);
+            if (above + below > 0)
+                rounded_extents = {above, below, above + below + rstd::cmp::max(0., gap)};
+        }
         return Ok(empty{});
+    }
+    auto line_extents(TextLineMetrics mode) const -> LineExtents {
+        return mode == TextLineMetrics::RoundedFonts || mode == TextLineMetrics::RoundedPrimaryFont
+                   ? rounded_extents
+                   : extents;
     }
     auto glyph(Index codepoint) const -> Index {
         auto state = native.lock().unwrap();

@@ -366,7 +366,7 @@ class TextLineBreaks {
                ((*data_)->text == (*other.data_)->text && positions() == other.positions());
     }
 };
-enum class TextLineMetrics { AllFonts, PrimaryFont };
+enum class TextLineMetrics { AllFonts, PrimaryFont, RoundedFonts, RoundedPrimaryFont };
 enum class TextLineAdvance { LineBox, FontHeight, FixedHeight, ExactHeight };
 inline constexpr auto valid_line_advance(TextLineAdvance mode, bool has_height) -> bool {
     return mode == TextLineAdvance::LineBox || mode == TextLineAdvance::FontHeight ||
@@ -493,7 +493,7 @@ struct TextFormat {
                detail::valid_font_weight(weight) &&
                (whitespace >= TextWhitespace::Preserve && whitespace <= TextWhitespace::TrimWrap) &&
                (line_metrics >= TextLineMetrics::AllFonts &&
-                line_metrics <= TextLineMetrics::PrimaryFont) &&
+                line_metrics <= TextLineMetrics::RoundedPrimaryFont) &&
                valid_line_advance(line_advance, line_height.is_some()) &&
                (line_height.is_none() || (finite(*line_height) && *line_height >= 0)) &&
                (line_height_alignment >= TextLineHeightAlignment::Top &&
@@ -697,6 +697,9 @@ struct TextQueries {
         return caret(byte_index);
     }
 };
+struct FontWidths {
+    Scalar average{}, maximum{}, zero{};
+};
 struct TextLayoutData {
     String text;
     Rect logical, ink;
@@ -724,6 +727,7 @@ struct TextLayoutData {
     GlyphHinting hinting{GlyphHinting::Default};
     TextLineAdvance line_advance{TextLineAdvance::LineBox};
     Option<Scalar> tab_stop_distance;
+    FontWidths primary_widths;
 };
 class TextLayout {
     struct Data {
@@ -767,6 +771,7 @@ class TextLayout {
     auto hidden_range() const -> Option<TextRange> { return data_->value.hidden; }
     auto revision() const -> Serial { return data_->value.revision; }
     auto font_size() const -> Option<Scalar> { return data_->value.font_size; }
+    auto primary_widths() const -> FontWidths { return data_->value.primary_widths; }
     auto line_height() const -> Option<Scalar> { return data_->value.line_height; }
     auto line_height_alignment() const -> TextLineHeightAlignment {
         return data_->value.line_height_alignment;

@@ -295,6 +295,23 @@ struct Face {
             return status;
         return refresh_metrics();
     }
+    auto design_metrics() const -> Option<FontMetrics> {
+        if (!scalable || !face->units_per_EM)
+            return None();
+        const auto scale = 1. / face->units_per_EM;
+        const FontMetrics metrics{face->ascender * scale, -face->descender * scale,
+                                  face->height * scale};
+        return metrics.valid() ? Some(FontMetrics(metrics)) : None<FontMetrics>();
+    }
+    auto character_widths() const -> FontWidths {
+        if (!scalable || !face->units_per_EM)
+            return {};
+        const auto scale = size / face->units_per_EM;
+        const auto *os2 =
+            static_cast<const ft::TT_OS2 *>(ft::FT_Get_Sfnt_Table(face.get(), ft::FT_SFNT_OS2));
+        const auto average = os2 && os2->xAvgCharWidth > 0 ? os2->xAvgCharWidth * scale : 0.;
+        return {average, (Scalar(face->bbox.xMax) - face->bbox.xMin) * scale};
+    }
     auto refresh_metrics() -> Result<empty, TextError> {
         const auto per_unit = scalable ? 1 / 64.0 : size / face->size->metrics.y_ppem / 64.0;
         ascent = face->size->metrics.ascender * per_unit;
