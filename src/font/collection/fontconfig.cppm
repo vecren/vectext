@@ -202,6 +202,30 @@ struct FontconfigCandidates {
     }
 };
 
+auto matches_family(const FontconfigMatch &single, fc::FcPattern *face) -> bool {
+    const auto family = single.family.as_str();
+    if (same_family(family, "system-ui"_str) || same_family(family, "sans-serif"_str) ||
+        same_family(family, "serif"_str) || same_family(family, "monospace"_str) ||
+        same_family(family, "cursive"_str) || same_family(family, "fantasy"_str))
+        return true;
+    // Weak substitutions can match a system default even for an absent family.
+    fc::FcValue value;
+    fc::FcValueBinding binding;
+    for (int i = 0; fc::FcPatternGetWithBinding(single.request->get(), fc::FC_FAMILY, i, &value,
+                                                &binding) == fc::FcResultMatch;
+         ++i) {
+        if (binding != fc::FcValueBindingStrong || value.type != fc::FcTypeString)
+            continue;
+        const auto name = string_view(reinterpret_cast<const char *>(value.u.s));
+        fc::FcChar8 *actual{};
+        for (int j = 0;
+             fc::FcPatternGetString(face, fc::FC_FAMILY, j, &actual) == fc::FcResultMatch; ++j)
+            if (same_family(name, string_view(reinterpret_cast<const char *>(actual))))
+                return true;
+    }
+    return false;
+}
+
 auto fontconfig_match(Collection &c, const TextRequest &request)
     -> Result<Arc<FontconfigMatch>, TextError> {
     auto &cache = c.fontconfig_matches;
@@ -287,10 +311,30 @@ auto fontconfig_match(Collection &c, const TextRequest &request)
         .size = request.size,
         .weight = request.requested_weight(),
         .italic = request.italic,
+        .ordered_families = request.ordered_families,
         .request = Arc<fc::Pattern>::make(rstd::move(pattern)),
         .application = rstd::move(memory),
         .rejected = TextBuffer<bool>(c.allocator.clone()),
     });
+    if (c.system && request.ordered_families && !request.fallback_families.is_empty()) {
+        // Keep the full pattern for missing glyphs. Its substitutions can change language
+        // and color preference for the whole list, including otherwise ordinary spaces.
+        auto single = request;
+        single.fallback_families = {};
+        single.ordered_families = false;
+        for (usize i{}; i <= request.fallback_families.len(); ++i) {
+            if (i != usize())
+                single.family = request.fallback_families[i - usize(1)].as_str();
+            auto base = rstd_try(fontconfig_match(c, single));
+            auto *face = primary_pattern(c, *base);
+            if (!face || !matches_family(*base, face))
+                continue;
+            match->primary.reset(fc::FcPatternDuplicate(face));
+            if (!match->primary)
+                return Err(TextError::Font);
+            break;
+        }
+    }
     constexpr usize match_capacity{32};
     if (cache.len() == match_capacity)
         cache.remove(usize());

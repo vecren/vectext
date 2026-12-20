@@ -434,6 +434,8 @@ struct TextRequest {
     Scalar first_line_indent{};
     bool indent_right{}, trailing_empty_line{true};
     TextLineBreakPolicy line_break_policy{TextLineBreakPolicy::Unicode};
+    // Resolve the primary family independently of hints contributed by later fallbacks.
+    bool ordered_families{};
     auto requested_weight() const -> Option<unsigned> {
         return detail::requested_weight(weight, bold);
     }

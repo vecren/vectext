@@ -366,7 +366,7 @@ struct FontconfigMatch {
     Vec<String> fallbacks;
     Scalar size;
     Option<unsigned> weight;
-    bool italic;
+    bool italic, ordered_families;
     Arc<platform::Pattern> request;
     platform::FontSet application;
     // The font collection guard covers lazy match results.
@@ -386,7 +386,8 @@ struct FontconfigMatch {
     auto matches(const TextRequest &value) const -> bool {
         return family.as_str() == value.family && language.as_str() == value.language &&
                fallbacks.as_slice() == value.fallback_families && size == value.size &&
-               weight == value.requested_weight() && italic == value.italic;
+               weight == value.requested_weight() && italic == value.italic &&
+               ordered_families == value.ordered_families;
     }
 };
 #endif
