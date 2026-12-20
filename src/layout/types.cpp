@@ -144,9 +144,7 @@ auto TextLayout::from_boundaries(TextLayoutData data, TextAllocator allocator)
         (data.spacing != TextSpacing{} && data.resolved_spacing.is_none()) ||
         (data.font_size.is_some() && (!finite(*data.font_size) || *data.font_size < 0)) ||
         (data.line_height.is_some() && (!finite(*data.line_height) || *data.line_height < 0)) ||
-        data.line_advance < TextLineAdvance::LineBox ||
-        data.line_advance > TextLineAdvance::FixedHeight ||
-        (data.line_advance == TextLineAdvance::FixedHeight && data.line_height.is_none()) ||
+        !valid_line_advance(data.line_advance, data.line_height.is_some()) ||
         data.line_height_alignment < TextLineHeightAlignment::Top ||
         data.line_height_alignment > TextLineHeightAlignment::Bottom ||
         !valid_hinting(data.hinting) || !detail::valid_tab_stop_distance(data.tab_stop_distance) ||

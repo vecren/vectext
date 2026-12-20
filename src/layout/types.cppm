@@ -367,7 +367,12 @@ class TextLineBreaks {
     }
 };
 enum class TextLineMetrics { AllFonts, PrimaryFont };
-enum class TextLineAdvance { LineBox, FontHeight, FixedHeight };
+enum class TextLineAdvance { LineBox, FontHeight, FixedHeight, ExactHeight };
+inline constexpr auto valid_line_advance(TextLineAdvance mode, bool has_height) -> bool {
+    return mode == TextLineAdvance::LineBox || mode == TextLineAdvance::FontHeight ||
+           (has_height &&
+            (mode == TextLineAdvance::FixedHeight || mode == TextLineAdvance::ExactHeight));
+}
 enum class TextLineHeightAlignment { Top, Center, Bottom };
 enum class GlyphHinting { None, Light, Default, Medium, Full };
 inline constexpr auto valid_hinting(GlyphHinting value) -> bool {
@@ -402,7 +407,8 @@ struct TextRequest {
     TextLineAdvance line_advance{TextLineAdvance::LineBox};
     // Design coordinates apply to the explicitly selected font source.
     slice<FontVariation> variations;
-    // Minimum line box height in logical pixels. FixedHeight also uses it as the advance.
+    // FixedHeight fixes the advance. ExactHeight also fixes the logical box, allowing negative
+    // leading.
     Option<Scalar> line_height;
     TextLineHeightAlignment line_height_alignment{TextLineHeightAlignment::Center};
     GlyphHinting hinting{GlyphHinting::Default};
@@ -488,9 +494,7 @@ struct TextFormat {
                (whitespace >= TextWhitespace::Preserve && whitespace <= TextWhitespace::TrimWrap) &&
                (line_metrics >= TextLineMetrics::AllFonts &&
                 line_metrics <= TextLineMetrics::PrimaryFont) &&
-               (line_advance >= TextLineAdvance::LineBox &&
-                line_advance <= TextLineAdvance::FixedHeight) &&
-               (line_advance != TextLineAdvance::FixedHeight || line_height.is_some()) &&
+               valid_line_advance(line_advance, line_height.is_some()) &&
                (line_height.is_none() || (finite(*line_height) && *line_height >= 0)) &&
                (line_height_alignment >= TextLineHeightAlignment::Top &&
                 line_height_alignment <= TextLineHeightAlignment::Bottom) &&

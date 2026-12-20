@@ -657,8 +657,9 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                 line_height = rstd::cmp::max(line_height, spans[i].min_line_height);
         }
         Scalar top_leading{};
-        if (line_height > 0) {
-            const auto target = rstd::cmp::max(height, line_height);
+        const bool exact = request.line_advance == TextLineAdvance::ExactHeight;
+        if (exact || line_height > 0) {
+            const auto target = exact ? line_height : rstd::cmp::max(height, line_height);
             const auto leading = target - height;
             if (request.line_height_alignment == TextLineHeightAlignment::Center)
                 top_leading = leading / 2;
