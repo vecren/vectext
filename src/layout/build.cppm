@@ -380,7 +380,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
     auto tab_width = request.tab_stop_distance.unwrap_or(0.0);
     if (!request.tab_stop_distance) {
         auto &font = result.fonts[usize()];
-        auto metrics = font->measure(font->glyph(' '));
+        auto metrics = font->measure(font->glyph(' '), request);
         if (metrics.is_err())
             return Err(metrics.unwrap_err());
         tab_width = metrics->advance * 8;
@@ -405,13 +405,17 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         if ((!conditional_ellipsis || !character.synthetic) &&
             ++glyph_count > collection.limits.glyphs)
             return Err(TextError::Limit);
-        auto style = character.synthetic ? base_style
-                                         : request.font_spans.style(character.begin, base_style);
+        const auto *span =
+            character.synthetic ? nullptr : request.font_spans.span_at(character.begin);
+        auto style = span ? span->apply(base_style) : base_style;
         auto size = style.size ? *style.size : request.size;
         character.size_override = size != request.size;
         character.tracking = tracking;
-        if (character.size_override && request.spacing.unit != TextSpacingUnit::Logical) {
-            character.tracking = rstd_try(request.spacing.resolve(size, request.character_spacing));
+        if ((span && span->character_spacing) ||
+            (character.size_override && request.spacing.unit != TextSpacingUnit::Logical)) {
+            const auto value = span && span->character_spacing ? *span->character_spacing
+                                                               : request.character_spacing;
+            character.tracking = rstd_try(request.spacing.resolve(size, value));
             if (__builtin_fabs(character.tracking) > 1048576)
                 return Err(TextError::Limit);
         }
@@ -466,7 +470,12 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         auto value = c.tab && (request.tabs == TextTabs::Ignore || tab_width == 0) ? 0.0
                      : c.tab ? (__builtin_floor(x / tab_width) + 1) * tab_width - x
                              : c.advance;
-        return followed && !c.tab && c.tracking != 0 ? value + c.tracking : value;
+        const bool web = request.spacing.policy == TextSpacingPolicy::Web;
+        if (c.tab || c.tracking == 0 || (!followed && !web))
+            return value;
+        auto spaced = value + c.tracking;
+        // Keep caret positions monotone even when CSS tracking exceeds a glyph's advance.
+        return web && spaced < 0 ? Scalar(0) : spaced;
     };
     auto measure = [&](slice<Character> visible, bool followed = false) {
         Scalar width{};
@@ -653,8 +662,10 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                 }
                 actual = complete_widths[visible_end - start];
             }
-            if (dots)
-                actual += dot_count * dot.advance + (dot_count - 1) * dot.tracking;
+            if (dots) {
+                for (int i{}; i < dot_count; ++i)
+                    actual += advance(dot, actual, i + 1 < dot_count);
+            }
             if (!exceeds_width(actual, limit))
                 break;
             auto earlier = visible_end;

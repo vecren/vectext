@@ -39,13 +39,17 @@ inline constexpr auto valid_alignment(TextAlignment value) -> bool {
 enum class TextAffinity { Downstream, Upstream };
 enum class TextSpacingUnit { Logical, Em, PercentEm };
 enum class TextSpacingArithmetic { Double, Float32 };
+enum class TextSpacingPolicy { BetweenCharacters, Web };
 struct TextSpacing {
     TextSpacingUnit unit{TextSpacingUnit::Logical};
     Scalar scale{1};
     TextSpacingArithmetic arithmetic{TextSpacingArithmetic::Double};
+    TextSpacingPolicy policy{TextSpacingPolicy::BetweenCharacters};
     auto valid() const -> bool {
         return unit >= TextSpacingUnit::Logical && unit <= TextSpacingUnit::PercentEm &&
                finite(scale) && scale >= 0 &&
+               (policy == TextSpacingPolicy::BetweenCharacters ||
+                policy == TextSpacingPolicy::Web) &&
                (arithmetic == TextSpacingArithmetic::Double ||
                 arithmetic == TextSpacingArithmetic::Float32);
     }
@@ -139,6 +143,7 @@ struct TextFontSpan {
     Option<FontSource> source{};
     slice<String> fallback_families;
     Scalar min_line_height{}; // Applies only to lines containing visible text from this range.
+    Option<Scalar> character_spacing{};
 
     auto apply(TextFontStyle inherited) const -> TextFontStyle {
         if (weight || bold.is_some()) {
@@ -212,7 +217,7 @@ class TextFontSpans {
     auto matches(ref<str> text) const -> bool {
         return data_.is_none() || (*data_)->text.as_str() == text;
     }
-    auto style(Index byte, TextFontStyle inherited = {}) const -> TextFontStyle {
+    auto span_at(Index byte) const [[clang::lifetimebound]] -> const TextFontSpan * {
         auto values = spans();
         usize first{}, last = values.len();
         while (first < last) {
@@ -223,9 +228,13 @@ class TextFontSpans {
             else if (byte >= span.range.end)
                 first = middle + usize(1);
             else
-                return span.apply(inherited);
+                return &span;
         }
-        return inherited;
+        return nullptr;
+    }
+    auto style(Index byte, TextFontStyle inherited = {}) const -> TextFontStyle {
+        const auto *span = span_at(byte);
+        return span ? span->apply(inherited) : inherited;
     }
     auto operator==(const TextFontSpans &other) const -> bool {
         if (data_.is_none() || other.data_.is_none())
@@ -436,6 +445,8 @@ struct TextRequest {
     TextLineBreakPolicy line_break_policy{TextLineBreakPolicy::Unicode};
     // Resolve the primary family independently of hints contributed by later fallbacks.
     bool ordered_families{};
+    // Keep nominal advances when synthetic bold expands the glyph ink.
+    bool preserve_advance_on_embolden{};
     auto requested_weight() const -> Option<unsigned> {
         return detail::requested_weight(weight, bold);
     }

@@ -44,7 +44,7 @@ struct FontResolver {
         auto glyph = font->glyph(cp);
         if (!glyph)
             return Ok(None());
-        auto measured = font->layout_metrics(glyph);
+        auto measured = font->layout_metrics(glyph, request);
         if (measured.is_err()) {
             auto error = measured.unwrap_err();
             if (error == TextError::Unsupported)
@@ -88,7 +88,7 @@ struct FontResolver {
                 return Ok(rstd::move(resolved).unwrap());
         }
 #endif
-        auto measured = primary->layout_metrics(0);
+        auto measured = primary->layout_metrics(0, request);
         if (measured.is_err())
             return Err(measured.unwrap_err());
         return Ok(ResolvedGlyph{primary.clone(), 0, true, measured.unwrap()});

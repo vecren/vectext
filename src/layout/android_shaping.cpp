@@ -276,8 +276,9 @@ auto map_glyphs(AndroidShaper &shaper, slice<AndroidShapeRange> ranges,
 
 } // namespace
 
-auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters, ref<str> language,
-                 bool ligatures) -> Result<TextBuffer<ShapedGlyph>, TextError> {
+auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters,
+                 const TextRequest &request, bool ligatures)
+    -> Result<TextBuffer<ShapedGlyph>, TextError> {
     TextBuffer<ShapedGlyph> result(font.allocator.clone());
     if (characters.is_empty() || !font.size)
         return Ok(rstd::move(result));
@@ -308,7 +309,7 @@ auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters, ref<
     }
     const auto length = jint(text.len().to_primitive());
     AndroidShaper shaper(context.env, state->face);
-    if (!shaper.prepare(font, state->face, text.as_slice(), language, ligatures))
+    if (!shaper.prepare(font, state->face, text.as_slice(), request.language, ligatures))
         return Err(TextError::Font);
     const auto values = rstd_try(shaper.measure());
     TextBuffer<AndroidShapeRange> ranges(font.allocator.clone());
@@ -335,8 +336,8 @@ auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters, ref<
         const auto &range = ranges[i];
         const auto count = counts[i];
         auto advance = range.advance;
-        if (font.embolden && advance > 0)
-            advance += font.size / 24;
+        if (advance > 0)
+            advance += font.bold_advance(request);
         for (usize j{}; j < count; ++j) {
             const auto &glyph = whole[at + j];
             result.push({glyph.glyph,

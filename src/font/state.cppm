@@ -104,8 +104,9 @@ struct Source {
         }
         if (matched != requested.len())
             return Err(TextError::InvalidValue);
-        result.embolden =
-            !has_weight && weight && *weight >= 700 && platform::source_weight(data) < 600;
+        constexpr unsigned bold_threshold = 600;
+        result.embolden = !has_weight && weight && *weight >= bold_threshold &&
+                          platform::source_weight(data) < bold_threshold;
         return Ok(rstd::move(result));
     }
 };
@@ -157,9 +158,6 @@ struct Font {
         if (size == 0)
             return Ok(empty{});
         color_capable = face.has_color_glyphs();
-#if !__is_target_environment(android)
-        state->bold_advance = embolden ? size / 24 : 0;
-#endif
         const auto ascent =
             source->metrics.is_some() ? source->metrics->ascent * size : face.ascent;
         const auto descent =
@@ -201,7 +199,12 @@ struct Font {
         auto state = native.lock().unwrap();
         return state->face.glyph(codepoint);
     }
-    auto measure_impl(Index glyph, bool for_layout) const -> Result<GlyphMetrics, TextError> {
+    auto embolden_strength() const -> Scalar { return embolden ? size / 24 : 0; }
+    auto bold_advance(const TextRequest &request) const -> Scalar {
+        return request.preserve_advance_on_embolden ? 0 : embolden_strength();
+    }
+    auto measure_impl(Index glyph, bool for_layout, Scalar advance_delta) const
+        -> Result<GlyphMetrics, TextError> {
         if (size == 0)
             return Ok(GlyphMetrics{});
         auto state = native.lock().unwrap();
@@ -221,21 +224,23 @@ struct Font {
             return face.measure(glyph);
         }(state->face);
         if (value.is_ok() && embolden) {
-            auto strength = size / 24;
             if (value->advance > 0)
-                value->advance += strength;
+                value->advance += advance_delta;
             if (value->ink.width > 0 && value->ink.height > 0) {
+                const auto strength = embolden_strength();
                 value->ink.width += strength;
                 value->ink.height += strength;
             }
         }
         return value;
     }
-    auto measure(Index glyph) const -> Result<GlyphMetrics, TextError> {
-        return measure_impl(glyph, false);
+    auto measure(Index glyph, const TextRequest &request = {}) const
+        -> Result<GlyphMetrics, TextError> {
+        return measure_impl(glyph, false, bold_advance(request));
     }
-    auto layout_metrics(Index glyph) const -> Result<GlyphMetrics, TextError> {
-        return measure_impl(glyph, true);
+    auto layout_metrics(Index glyph, const TextRequest &request) const
+        -> Result<GlyphMetrics, TextError> {
+        return measure_impl(glyph, true, bold_advance(request));
     }
     auto glyph_color(Index glyph) const -> GlyphColor {
         if (!color_capable)
@@ -288,7 +293,7 @@ struct Font {
         auto value = rasterize_native(*state, glyph, scale, options);
         if (value.is_err() || !embolden)
             return value;
-        return embolden_bitmap(rstd::move(value).unwrap(), size / 24, limits);
+        return embolden_bitmap(rstd::move(value).unwrap(), embolden_strength(), limits);
     }
 #if __is_target_os(linux) && !__is_target_environment(android)
     static constexpr bool supports_raster_options = true;

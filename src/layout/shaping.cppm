@@ -79,13 +79,13 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
         characters.push(
             {character.code, character.begin - begin, character.glyph, character.cluster_end});
     }
-    auto shaped = shape_latin(font, characters.as_slice(), request.language, ligatures);
+    auto shaped = shape_latin(font, characters.as_slice(), request, ligatures);
 #else
     const auto input = request.text->as_bytes();
     // The endpoints are from the normalized UTF-8 scalars.
     const auto text = rstd::str_::from_utf8_unchecked(
         slice<u8>::from_raw_parts(input.as_raw_ptr() + begin, usize(length)));
-    auto shaped = shape_latin(font, text, request.language, ligatures);
+    auto shaped = shape_latin(font, text, request, ligatures);
 #endif
     if (shaped.is_err() && shaped.unwrap_err() == TextError::Unsupported)
         return Ok(false);
@@ -131,7 +131,7 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
                 return Ok(false);
             auto ink = original.ink;
             if (glyph.glyph != original.glyph) {
-                auto metrics = font.layout_metrics(glyph.glyph);
+                auto metrics = font.layout_metrics(glyph.glyph, request);
                 if (metrics.is_err() && metrics.unwrap_err() == TextError::Unsupported)
                     return Ok(false);
                 ink = rstd_try(rstd::move(metrics)).ink;

@@ -10,6 +10,19 @@ using namespace rstd::literals;
 namespace {
 auto near(Scalar a, Scalar b) -> bool { return __builtin_fabs(a - b) < 1e-9; }
 
+TEST(CharacterSpacing, WebIncludesTrailingSpacingAndBoundsNegativeAdvances) {
+    auto service = fixed_service();
+    TextRequest request{.text = "AAA"_str, .wrap = TextWrap::None, .character_spacing = 2};
+    auto ordinary = service.layout(request).unwrap();
+    request.spacing.policy = TextSpacingPolicy::Web;
+    auto web = service.layout(request).unwrap();
+    EXPECT_TRUE(near(web.logical_bounds().width, ordinary.logical_bounds().width + 2));
+    request.character_spacing = -100;
+    auto tight = service.layout(request).unwrap();
+    EXPECT_EQ(tight.logical_bounds().width, Scalar(0));
+    EXPECT_EQ(tight.caret(3).unwrap().bounds.x, Scalar(0));
+}
+
 TEST(CharacterSpacing, AdvancesQueriesAndDefaultAreConsistent) {
     auto service = fixed_service();
     TextRequest request{.text = "AAA"_str, .wrap = TextWrap::None};

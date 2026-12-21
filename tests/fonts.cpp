@@ -259,6 +259,24 @@ TEST(VectextFonts, WeightVariantsInOneRunAndFallback) {
     }
 }
 
+TEST(VectextFonts, SyntheticWeightCanKeepFallbackAdvancesAndTabStops) {
+    auto collection = FontCollection::create({.system_fonts = false}).unwrap();
+    auto latin = font_data("DejaVuSans.ttf"_str);
+    auto cjk = font_data("NotoSansCJK-subset.ttf"_str);
+    auto source = collection.register_font(latin.as_slice()).unwrap();
+    collection.add_font(cjk.as_slice()).unwrap();
+    SystemTextService service(collection);
+    TextRequest request{.text = "A\t中文"_str, .size = 24, .source = Some(source)};
+    auto normal = service.layout(request).unwrap();
+    request.weight = Some(600u);
+    auto expanded = service.layout(request).unwrap();
+    request.preserve_advance_on_embolden = true;
+    auto preserved = service.layout(request).unwrap();
+    EXPECT_EQ(preserved.missing_glyphs(), 0u);
+    EXPECT_EQ(normal.logical_bounds().width, preserved.logical_bounds().width);
+    EXPECT_LT(preserved.logical_bounds().width, expanded.logical_bounds().width);
+}
+
 TEST(VectextFonts, FontSpanOwnershipAndValidation) {
     auto text = String::make("A中文B"_str);
     TextFontSpan input[]{{{1, 4}, Some(true), {}}, {{4, 7}, Some(true), {}}};
@@ -377,6 +395,17 @@ TEST(VectextFonts, FontSpansFixedSourceSynthesisAndCache) {
     auto &a = normal.fonts()[usize()], &b = bold.fonts()[usize()];
     request.weight = Some(500u);
     EXPECT_EQ(service.layout(request).unwrap().fonts()[usize()].id(), a.id());
+    request.weight = Some(599u);
+    EXPECT_EQ(service.layout(request).unwrap().fonts()[usize()].id(), a.id());
+    request.weight = Some(600u);
+    EXPECT_EQ(service.layout(request).unwrap().fonts()[usize()].id(), b.id());
+    request.preserve_advance_on_embolden = true;
+    auto preserved = service.layout(request).unwrap();
+    EXPECT_EQ(preserved.fonts()[usize()].id(), b.id());
+    EXPECT_EQ(preserved.glyphs()[usize()].advance, normal.glyphs()[usize()].advance);
+    request.preserve_advance_on_embolden = false;
+    EXPECT_EQ(service.layout(request).unwrap().glyphs()[usize()].advance,
+              bold.glyphs()[usize()].advance);
     request.weight = Some(700u);
     EXPECT_EQ(service.layout(request).unwrap().fonts()[usize()].id(), b.id());
     request.weight = {};

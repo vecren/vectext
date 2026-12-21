@@ -26,8 +26,9 @@ struct AndroidShapeCharacter {
     bool grapheme_end;
 };
 
-auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters, ref<str> language,
-                 bool ligatures) -> Result<TextBuffer<ShapedGlyph>, TextError>;
+auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters,
+                 const TextRequest &request, bool ligatures)
+    -> Result<TextBuffer<ShapedGlyph>, TextError>;
 #else
 namespace hb = ffi::harfbuzz;
 
@@ -66,8 +67,9 @@ auto prepare_shaper(const Font &font, Font::NativeState &state) -> Result<hb::Fo
     return Ok(rstd::move(shaper));
 }
 
-auto shape_latin(const Font &font, ref<str> text, ref<str> language, bool ligatures)
+auto shape_latin(const Font &font, ref<str> text, const TextRequest &request, bool ligatures)
     -> Result<TextBuffer<ShapedGlyph>, TextError> {
+    const auto language = request.language;
     TextBuffer<ShapedGlyph> result(font.allocator.clone());
     if (text->is_empty())
         return Ok(rstd::move(result));
@@ -77,6 +79,7 @@ auto shape_latin(const Font &font, ref<str> text, ref<str> language, bool ligatu
         return Err(TextError::Limit);
     auto state = font.native.lock().unwrap();
     state->shaping_error = None();
+    state->bold_advance = font.bold_advance(request);
     if (!state->shaper)
         state->shaper = rstd_try(prepare_shaper(font, *state));
 

@@ -20,7 +20,11 @@ auto TextFontSpans::create(ref<str> text, slice<TextFontSpan> spans)
             !text->is_char_boundary(usize(span.range.end)) ||
             (!span.family && !span.fallback_families.is_empty()) ||
             (span.bold.is_none() && span.italic.is_none() && span.size.is_none() &&
-             span.weight.is_none() && !span.family && !span.source && !span.min_line_height) ||
+             span.weight.is_none() && !span.family && !span.source && !span.min_line_height &&
+             !span.character_spacing) ||
+            (span.character_spacing &&
+             (!finite(*span.character_spacing) || *span.character_spacing < -1048576 ||
+              *span.character_spacing > 1048576)) ||
             !finite(span.min_line_height) || span.min_line_height < 0 ||
             span.min_line_height > 1048576 || !detail::valid_font_weight(span.weight) ||
             (span.size && (!finite(*span.size) || (*span.size != 0 && *span.size < 1.0 / 64) ||

@@ -102,6 +102,9 @@ struct Font {
         text.push(static_cast<char32_t>(code));
         return insert(code, rstd::move(text));
     }
+    auto measure(Index code, const TextRequest &) const -> Result<CanvasMetrics, TextError> {
+        return measure(code);
+    }
     auto cluster(ref<str> text) const -> Result<Cluster, TextError> {
         if (auto code = clusters.get(text))
             return Ok(Cluster{**code, glyphs.get(**code).unwrap()->metrics});
