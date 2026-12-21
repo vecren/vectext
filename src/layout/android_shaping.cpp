@@ -42,7 +42,7 @@ class AndroidShaper {
     AndroidShaper(JNIEnv *env, const android::Face &face) : env_(env), font_(face.java_font()) {}
 
     auto prepare(const Font &font, const android::Face &face, slice<jchar> text, ref<str> language,
-                 bool ligatures) -> bool {
+                 bool ligatures, slice<FontFeature> overrides) -> bool {
         if (!font_ || !face.java_typeface())
             return false;
         const auto paint_type = env_->FindClass("android/graphics/Paint");
@@ -122,8 +122,31 @@ class AndroidShaper {
         env_->CallVoidMethod(paint_, locale, preferred_locale);
         if (env_->ExceptionCheck())
             return false;
-        if (!ligatures) {
-            const auto settings = env_->NewStringUTF("'liga' 0, 'clig' 0");
+        if (!ligatures || !overrides.is_empty()) {
+            Vec<char> values;
+            const auto append = [&](const char *text) {
+                for (; *text; ++text)
+                    values.push(char(*text));
+            };
+            if (!ligatures)
+                append("'liga' 0, 'clig' 0");
+            for (const auto &feature : overrides) {
+                if (!values.is_empty())
+                    append(", ");
+                values.push('\'');
+                for (int shift = 24; shift >= 0; shift -= 8) {
+                    const auto ch = (feature.tag >> shift) & 255;
+                    if (ch < 32 || ch > 126 || ch == '\'')
+                        return false;
+                    values.push(char(ch));
+                }
+                append("' ");
+                const auto value = rstd::format("{}", feature.value);
+                for (auto byte : value.as_str()->as_bytes())
+                    values.push(char(byte.to_primitive()));
+            }
+            values.push('\0');
+            const auto settings = env_->NewStringUTF(values.as_slice().as_raw_ptr());
             if (!settings)
                 return false;
             env_->CallVoidMethod(paint_, features, settings);
@@ -277,7 +300,7 @@ auto map_glyphs(AndroidShaper &shaper, slice<AndroidShapeRange> ranges,
 } // namespace
 
 auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters,
-                 const TextRequest &request, bool ligatures)
+                 const TextRequest &request, bool ligatures, slice<FontFeature> features)
     -> Result<TextBuffer<ShapedGlyph>, TextError> {
     TextBuffer<ShapedGlyph> result(font.allocator.clone());
     if (characters.is_empty() || !font.size)
@@ -309,7 +332,7 @@ auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters,
     }
     const auto length = jint(text.len().to_primitive());
     AndroidShaper shaper(context.env, state->face);
-    if (!shaper.prepare(font, state->face, text.as_slice(), request.language, ligatures))
+    if (!shaper.prepare(font, state->face, text.as_slice(), request.language, ligatures, features))
         return Err(TextError::Font);
     const auto values = rstd_try(shaper.measure());
     TextBuffer<AndroidShapeRange> ranges(font.allocator.clone());

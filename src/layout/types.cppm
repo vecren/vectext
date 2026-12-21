@@ -105,6 +105,11 @@ struct FontAxis {
     Scalar minimum{}, default_value{}, maximum{};
     friend auto operator==(const FontAxis &, const FontAxis &) -> bool = default;
 };
+struct FontFeature {
+    Index tag{};
+    Index value{1};
+    auto operator==(const FontFeature &) const -> bool = default;
+};
 struct FontVariation {
     Index tag{};
     Scalar value{};
@@ -144,6 +149,7 @@ struct TextFontSpan {
     slice<String> fallback_families;
     Scalar min_line_height{}; // Applies only to lines containing visible text from this range.
     Option<Scalar> character_spacing{};
+    slice<FontFeature> features;
 
     auto apply(TextFontStyle inherited) const -> TextFontStyle {
         if (weight || bold.is_some()) {
@@ -173,6 +179,7 @@ class TextFontSpans {
         };
         String text;
         Vec<Family> families;
+        Vec<Vec<FontFeature>> features;
         Vec<TextFontSpan> spans;
         Data(ref<str> text, Vec<TextFontSpan> spans)
             : text(String::make(text)), spans(rstd::move(spans)) {
@@ -182,6 +189,10 @@ class TextFontSpans {
                     ++count;
             families.reserve(count);
             for (auto &span : this->spans) {
+                if (!span.features.is_empty()) {
+                    features.push(Vec<FontFeature>::from(span.features));
+                    span.features = features[features.len() - usize(1)].as_slice();
+                }
                 if (!span.family)
                     continue;
                 families.push(

@@ -21,7 +21,7 @@ auto TextFontSpans::create(ref<str> text, slice<TextFontSpan> spans)
             (!span.family && !span.fallback_families.is_empty()) ||
             (span.bold.is_none() && span.italic.is_none() && span.size.is_none() &&
              span.weight.is_none() && !span.family && !span.source && !span.min_line_height &&
-             !span.character_spacing) ||
+             !span.character_spacing && span.features.is_empty()) ||
             (span.character_spacing &&
              (!finite(*span.character_spacing) || *span.character_spacing < -1048576 ||
               *span.character_spacing > 1048576)) ||

@@ -27,7 +27,7 @@ struct AndroidShapeCharacter {
 };
 
 auto shape_latin(const Font &font, slice<AndroidShapeCharacter> characters,
-                 const TextRequest &request, bool ligatures)
+                 const TextRequest &request, bool ligatures, slice<FontFeature> features)
     -> Result<TextBuffer<ShapedGlyph>, TextError>;
 #else
 namespace hb = ffi::harfbuzz;
@@ -67,8 +67,8 @@ auto prepare_shaper(const Font &font, Font::NativeState &state) -> Result<hb::Fo
     return Ok(rstd::move(shaper));
 }
 
-auto shape_latin(const Font &font, ref<str> text, const TextRequest &request, bool ligatures)
-    -> Result<TextBuffer<ShapedGlyph>, TextError> {
+auto shape_latin(const Font &font, ref<str> text, const TextRequest &request, bool ligatures,
+                 slice<FontFeature> features) -> Result<TextBuffer<ShapedGlyph>, TextError> {
     const auto language = request.language;
     TextBuffer<ShapedGlyph> result(font.allocator.clone());
     if (text->is_empty())
@@ -97,11 +97,16 @@ auto shape_latin(const Font &font, ref<str> text, const TextRequest &request, bo
     if (!hb::hb_buffer_allocation_successful(buffer.get()))
         return Err(TextError::Limit);
 
-    constexpr hb::hb_feature_t tracking[]{{font_axis_tag('l', 'i', 'g', 'a'), 0, 0, ~0u},
-                                          {font_axis_tag('c', 'l', 'i', 'g'), 0, 0, ~0u}};
+    rstd::vec::SmallVec<hb::hb_feature_t, 4> settings;
+    if (!ligatures) {
+        settings.push({font_axis_tag('l', 'i', 'g', 'a'), 0, 0, ~0u});
+        settings.push({font_axis_tag('c', 'l', 'i', 'g'), 0, 0, ~0u});
+    }
+    for (const auto &feature : features)
+        settings.push({feature.tag, feature.value, 0, ~0u});
     const char *const shapers[]{"ot", nullptr};
-    if (!hb::hb_shape_full(state->shaper.get(), buffer.get(), ligatures ? nullptr : tracking,
-                           ligatures ? 0 : 2, shapers))
+    if (!hb::hb_shape_full(state->shaper.get(), buffer.get(), settings.as_slice().as_raw_ptr(),
+                           unsigned(settings.len().to_primitive()), shapers))
         return Err(state->shaping_error.unwrap_or(TextError::Font));
     if (!hb::hb_buffer_allocation_successful(buffer.get()))
         return Err(TextError::Limit);

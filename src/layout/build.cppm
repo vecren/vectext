@@ -410,6 +410,8 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         auto style = span ? span->apply(base_style) : base_style;
         auto size = style.size ? *style.size : request.size;
         character.size_override = size != request.size;
+        if (span)
+            character.features = span->features;
         character.tracking = tracking;
         if ((span && span->character_spacing) ||
             (character.size_override && request.spacing.unit != TextSpacingUnit::Logical)) {

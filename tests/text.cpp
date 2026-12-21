@@ -405,6 +405,31 @@ TEST(Vectext, LatinKerningAndWrappedAdvances) {
     EXPECT_TRUE(near(ellipsis.logical_bounds().width, single_line.logical_bounds().width));
 }
 
+TEST(Vectext, LatinFeaturesApplyToSingleCharactersAndStayWithinTheirSpans) {
+    auto service = fixed_service();
+    TextRequest request{.text = "II"_str, .size = 32};
+    FontFeature features[]{{font_axis_tag('s', 'a', 'l', 't'), 1}};
+    const TextFontSpan spans[]{
+        {.range = {1, 2}, .features = slice<FontFeature>::from_array(features)}};
+    request.font_spans =
+        TextFontSpans::create(request.text, slice<TextFontSpan>::from_array(spans)).unwrap();
+    features[0].value = 0;
+    auto layout = service.layout(request).unwrap();
+    ASSERT_EQ(layout.glyphs().len(), usize(2));
+    EXPECT_NE(layout.glyphs()[usize(0)].glyph, layout.glyphs()[usize(1)].glyph);
+    EXPECT_LT(layout.glyphs()[usize(0)].advance, layout.glyphs()[usize(1)].advance);
+    const FontFeature disabled[]{{font_axis_tag('l', 'i', 'g', 'a'), 0}};
+    const TextFontSpan first[]{
+        {.range = {0, 2}, .features = slice<FontFeature>::from_array(disabled)}};
+    request.text = "fifi"_str;
+    request.font_spans =
+        TextFontSpans::create(request.text, slice<TextFontSpan>::from_array(first)).unwrap();
+    layout = service.layout(request).unwrap();
+    ASSERT_EQ(layout.glyphs().len(), usize(3));
+    EXPECT_EQ(layout.glyphs()[usize(2)].byte_start, 2u);
+    EXPECT_EQ(layout.glyphs()[usize(2)].byte_end, 4u);
+}
+
 TEST(Vectext, LatinLigaturesKeepLogicalCaretsAndClusterGeometry) {
     auto service = fixed_service();
     const auto layout = service.layout({.text = "fi"_str, .size = 32}).unwrap();

@@ -19,6 +19,7 @@ struct Character {
     Index code{}, begin{}, end{}, font{}, glyph{};
     Index object{~Index{}};
     Scalar advance{}, tracking{};
+    slice<FontFeature> features;
     Scalar ascent{}, descent{};
     Rect ink;
     bool newline{}, tab{}, missing{}, synthetic{}, soft_break{}, cluster_end{};
@@ -69,6 +70,7 @@ auto latin_shaping_character(Index cp) -> bool {
 auto shape_run(ShapedText &output, slice<Character> source, Index start, Index end,
                const TextRequest &request, const Font &font, bool ligatures, Index limit)
     -> Result<bool, TextError> {
+    const auto features = source[usize(start)].features;
     const auto begin = source[usize(start)].begin;
     const auto length = source[usize(end - 1)].end - begin;
 #if __is_target_environment(android)
@@ -79,13 +81,13 @@ auto shape_run(ShapedText &output, slice<Character> source, Index start, Index e
         characters.push(
             {character.code, character.begin - begin, character.glyph, character.cluster_end});
     }
-    auto shaped = shape_latin(font, characters.as_slice(), request, ligatures);
+    auto shaped = shape_latin(font, characters.as_slice(), request, ligatures, features);
 #else
     const auto input = request.text->as_bytes();
     // The endpoints are from the normalized UTF-8 scalars.
     const auto text = rstd::str_::from_utf8_unchecked(
         slice<u8>::from_raw_parts(input.as_raw_ptr() + begin, usize(length)));
-    auto shaped = shape_latin(font, text, request, ligatures);
+    auto shaped = shape_latin(font, text, request, ligatures, features);
 #endif
     if (shaped.is_err() && shaped.unwrap_err() == TextError::Unsupported)
         return Ok(false);
@@ -225,12 +227,13 @@ auto shape_characters(slice<Character> source, const TextRequest &request, slice
         Index end = start + 1;
         if (eligible(first) && (start == 0 || source[usize(start - 1)].cluster_end)) {
             while (end < count && source[usize(end)].font == first.font &&
-                   source[usize(end)].tracking == first.tracking && eligible(source[usize(end)]) &&
+                   source[usize(end)].tracking == first.tracking &&
+                   source[usize(end)].features == first.features && eligible(source[usize(end)]) &&
                    !(request.line_breaks.present() && source[usize(end - 1)].soft_break))
                 ++end;
             while (end > start && !source[usize(end - 1)].cluster_end)
                 --end;
-            if (end > start + 1 &&
+            if ((end > start + 1 || (end > start && !first.features.is_empty())) &&
                 rstd_try(shape_run(output, source, start, end, request, *fonts[usize(first.font)],
                                    first.tracking == 0, limit))) {
                 start = end;
