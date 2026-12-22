@@ -436,7 +436,10 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                 character.font = font_slot(rstd_try(resolver_for(style, size))->primary);
             continue;
         }
-        if (!character.tab) {
+        // Keep the source position and break constraints without measuring a fallback glyph.
+        if (character.word_joiner())
+            character.tracking = 0;
+        if (!character.tab && !character.word_joiner()) {
             auto *selected = rstd_try(resolver_for(style, size));
             auto resolved = selected->resolve(collection, cp);
             if (resolved.is_err())
@@ -836,17 +839,17 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                     pen += glyph.advance;
                 }
             } else {
-                result.data.glyphs.push(
-                    TextGlyph{c.font,
-                              c.glyph,
-                              c.begin,
-                              c.end,
-                              line_index,
-                              {x + position, line.baseline},
-                              delta,
-                              result.fonts[usize(c.font)]->size != 0 && !c.tab && c.code != ' ',
-                              c.missing,
-                              c.synthetic});
+                result.data.glyphs.push(TextGlyph{c.font,
+                                                  c.glyph,
+                                                  c.begin,
+                                                  c.end,
+                                                  line_index,
+                                                  {x + position, line.baseline},
+                                                  delta,
+                                                  result.fonts[usize(c.font)]->size != 0 &&
+                                                      !c.tab && !c.word_joiner() && c.code != ' ',
+                                                  c.missing,
+                                                  c.synthetic});
             }
             if (c.missing)
                 ++result.data.missing_glyphs;

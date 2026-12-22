@@ -25,6 +25,8 @@ struct Character {
     bool newline{}, tab{}, missing{}, synthetic{}, soft_break{}, cluster_end{};
     Index source_begin{}, source_end{}, glyph_begin{}, glyph_end{};
     bool reshape_before{}, size_override{};
+
+    auto word_joiner() const -> bool { return code == 0x2060 || code == 0xfeff; }
 };
 
 struct LayoutGlyph {
