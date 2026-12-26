@@ -96,8 +96,8 @@ struct FontconfigCandidates {
         return Ok(rstd::move(candidate));
     }
 
-    auto matched_candidate(Collection &c, fc::FcPattern *pattern, bool prepared = false) const
-        -> Result<Option<Candidate>, TextError> {
+    auto matched_candidate(Collection &c, fc::FcPattern *pattern, bool &limited,
+                           bool prepared = false) const -> Result<Option<Candidate>, TextError> {
         int app{};
         Option<Arc<Source>> source;
         if (fc::FcPatternGetInteger(pattern, "vectext-source", 0, &app) == fc::FcResultMatch) {
@@ -109,6 +109,10 @@ struct FontconfigCandidates {
         auto loaded = load_candidate_font(c, candidate, match->size, match->weight, {});
         if (loaded.is_err()) {
             const auto error = loaded.unwrap_err();
+            if (error == TextError::Limit) {
+                limited = true;
+                return Ok(None());
+            }
             if (error == TextError::Font || error == TextError::Unsupported)
                 return Ok(None());
             return Err(error);
@@ -132,8 +136,10 @@ struct FontconfigCandidates {
     auto primary(Collection &c) -> Result<Candidate *, TextError> {
         if (selected_primary)
             return Ok(&*selected_primary);
+        // A live layout can pin the preferred face's budget. Keep that choice request-local.
+        bool limited{};
         if (auto *pattern = primary_pattern(c, *match)) {
-            selected_primary = rstd_try(matched_candidate(c, pattern, true));
+            selected_primary = rstd_try(matched_candidate(c, pattern, limited, true));
             if (selected_primary)
                 return Ok(&*selected_primary);
         }
@@ -144,7 +150,8 @@ struct FontconfigCandidates {
             if (match->is_rejected(i))
                 continue;
             if (match->primary && same_face(match->primary.get(), fonts->fonts[i])) {
-                match->reject(i);
+                if (!limited)
+                    match->reject(i);
                 continue;
             }
             fc::Pattern prepared(
@@ -155,12 +162,14 @@ struct FontconfigCandidates {
                 match->reject(i);
                 continue;
             }
-            selected_primary = rstd_try(matched_candidate(c, prepared.get(), true));
+            selected_primary = rstd_try(matched_candidate(c, prepared.get(), limited, true));
             if (!selected_primary) {
-                match->reject(i);
+                if (!limited)
+                    match->reject(i);
                 continue;
             }
-            match->primary = rstd::move(prepared);
+            if (!limited)
+                match->primary = rstd::move(prepared);
             rstd::log::debug(fontconfig_log, "replaced primary family={} size={} with {}",
                              match->family.as_str(), match->size,
                              (*selected_primary->font)->source->data.name.as_str());
@@ -168,12 +177,12 @@ struct FontconfigCandidates {
         }
         rstd::log::debug(fontconfig_log, "no usable font for family={} size={}",
                          match->family.as_str(), match->size);
-        return Err(TextError::Font);
+        return Err(limited ? TextError::Limit : TextError::Font);
     }
 
     auto is_primary(fc::FcPattern *pattern) const -> bool {
         if (explicit_index < 0)
-            return same_face(match->primary.get(), pattern);
+            return same_face(selected_primary->pattern.get(), pattern);
         int app{};
         return fc::FcPatternGetInteger(pattern, "vectext-source", 0, &app) == fc::FcResultMatch &&
                app == explicit_index;
@@ -181,6 +190,7 @@ struct FontconfigCandidates {
 
     auto next_fallback(Collection &c, int &cursor, Index cp) -> Result<Candidate *, TextError> {
         auto *fonts = rstd_try(sorted(c));
+        bool limited{};
         // Only usable faces covering the glyph count against its fallback budget.
         while (cursor < fonts->nfont) {
             const auto index = cursor++;
@@ -190,14 +200,17 @@ struct FontconfigCandidates {
             for (auto &entry : cached)
                 if (entry.index == index)
                     return Ok(&entry.candidate);
-            auto candidate = rstd_try(matched_candidate(c, pattern));
+            auto candidate = rstd_try(matched_candidate(c, pattern, limited));
             if (!candidate) {
-                match->reject(index);
+                if (!limited)
+                    match->reject(index);
                 continue;
             }
             cached.push(Cached{index, rstd::move(candidate).unwrap()});
             return Ok(&cached[cached.len() - usize(1)].candidate);
         }
+        if (limited)
+            return Err(TextError::Limit);
         return Ok(static_cast<Candidate *>(nullptr));
     }
 };
@@ -416,8 +429,14 @@ auto load_file_source(Collection &c, ref<str> path, Index index) -> Result<Arc<S
     }
     const bool new_file = file.is_none();
     if (new_file) {
-        auto opened = platform::FontFile::open(path, revision,
-                                               c.limits.font_bytes - c.source_bytes(), c.allocator);
+        const auto available = c.limits.font_bytes - c.source_bytes();
+        auto opened = platform::FontFile::open(path, revision, available, c.allocator);
+        if (!opened && opened.unwrap_err() == TextError::Limit && !c.font_files.is_empty()) {
+            c.clear_cached_fonts();
+            const auto reclaimed = c.limits.font_bytes - c.source_bytes();
+            if (reclaimed > available)
+                opened = platform::FontFile::open(path, revision, reclaimed, c.allocator);
+        }
         if (opened.is_err()) {
             rstd::log::debug(fontconfig_log, "failed to open file={} index={} error={}", path,
                              index, unsigned(opened.unwrap_err()));

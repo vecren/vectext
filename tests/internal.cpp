@@ -166,6 +166,48 @@ TEST(VectextInternal, FontconfigPreservesFallbackLimitError) {
     EXPECT_EQ(layout.unwrap_err(), TextError::Limit);
 }
 
+TEST(VectextInternal, FontconfigRetriesPreferredFaceAfterFileBudgetPressure) {
+    using namespace rstd::literals;
+    auto file = [](ref<str> name) {
+        auto source = rstd::path::PathBuf::from(__FILE__ ""_str);
+        auto path = rstd::path::PathBuf::from(source.as_path().parent().unwrap());
+        path.push(rstd::path::PathBuf::from(name).as_path());
+        return path;
+    };
+    auto regular = file("data/DejaVuSans.ttf"_str);
+    auto bold = file("data/DejaVuSans-Bold.ttf"_str);
+    const auto budget =
+        rstd::fs::File::open(regular.as_path()).unwrap().metadata().unwrap().len().to_primitive();
+    Collection collection(false, String(), {.font_bytes = budget}, {});
+    collection.config = collection.make_config().unwrap();
+    TextRequest request{.text = "A"_str, .family = "DejaVu Sans"_str};
+    auto match = fontconfig_match(collection, request).unwrap();
+    match->fallback.reset(fc::FcFontSetCreate());
+    {
+        auto face = load_file_source(collection, regular.as_path().to_str().unwrap(), 0).unwrap();
+        match->primary.reset(fc::FcPatternDuplicate(face->data.pattern.get()));
+        ASSERT_TRUE(
+            fc::FcFontSetAdd(match->fallback.get(), fc::FcPatternDuplicate(match->primary.get())));
+    }
+    {
+        auto face = load_file_source(collection, bold.as_path().to_str().unwrap(), 0).unwrap();
+        ASSERT_TRUE(fc::FcFontSetAdd(match->fallback.get(),
+                                     fc::FcPatternDuplicate(face->data.pattern.get())));
+        auto pinned = collection.font(rstd::move(face), request.size).unwrap();
+        auto layout = build_layout(collection, request);
+        ASSERT_TRUE(layout.is_ok());
+        EXPECT_EQ(layout->fonts[usize()]->source->id, pinned->source->id);
+        EXPECT_LE(collection.source_bytes(), budget);
+        EXPECT_FALSE(match->is_rejected(0));
+        EXPECT_TRUE(same_face(match->primary.get(), match->fallback->fonts[0]));
+    }
+    auto restored = build_layout(collection, request);
+    ASSERT_TRUE(restored.is_ok());
+    EXPECT_EQ((*restored->fonts[usize()]->source->data.file)->path.as_str(),
+              regular.as_path().to_str().unwrap());
+    EXPECT_EQ(collection.source_bytes(), budget);
+}
+
 TEST(VectextInternal, FontconfigSortsOnlyOnFallback) {
     using namespace rstd::literals;
     Collection collection(false, String(), {}, {});

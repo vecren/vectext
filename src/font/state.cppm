@@ -446,11 +446,8 @@ struct Collection {
 #endif
         return bytes;
     }
-    void clear_cache() {
+    void clear_cached_fonts() {
         fonts.clear();
-#if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
-        fontconfig_matches.clear();
-#endif
         for (usize i{}; i < sources.len();) {
             if (!sources[i]->application) {
                 sources.remove(i);
@@ -458,6 +455,12 @@ struct Collection {
             }
             ++i;
         }
+    }
+    void clear_cache() {
+        clear_cached_fonts();
+#if !__is_target_environment(android) && !__is_target_os(macos) && !__is_target_os(windows)
+        fontconfig_matches.clear();
+#endif
     }
     auto make_config() -> Result<platform::Config, TextError> {
         return platform::make_config(system, config_path.as_str());
