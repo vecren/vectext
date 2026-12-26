@@ -991,3 +991,62 @@ TEST(VectextFonts, RegisteredMetricsBelongToSourceAndPreserveGlyphs) {
     EXPECT_EQ(collection.revision(), revision);
     EXPECT_EQ(collection.stats().font_bytes, count);
 }
+
+TEST(VectextGlyphLine, ExplicitGlyphAndUtf8ClustersShareFontAndCaretPositions) {
+    auto collection = FontCollection::create({.system_fonts = false}).unwrap();
+    auto bytes = font_data("DejaVuSans.ttf"_str);
+    auto source = collection.register_font(bytes.as_slice()).unwrap();
+    SystemTextService service(collection);
+    auto reference = service.layout({.text = "A"_str, .size = 24, .source = Some(source)}).unwrap();
+    auto id = reference.glyphs()[usize()].glyph;
+    GlyphInput glyphs[]{{.byte_end = 2, .glyph = Some(Index(id)), .advance = Some(14.)},
+                        {.byte_end = 4, .codepoint = 0xe9, .advance = Some(12.), .spacing = 1}};
+    GlyphLineRequest line{.text = "ffé"_str,
+                          .glyphs = slice<GlyphInput>::from_array(glyphs),
+                          .size = 24,
+                          .source = Some(source)};
+    auto layout = service.glyph_line(line).unwrap();
+    EXPECT_EQ(layout.text(), "ffé"_str);
+    EXPECT_EQ(layout.glyphs().len(), usize(2));
+    EXPECT_EQ(layout.glyphs()[usize()].glyph, id);
+    EXPECT_EQ(layout.glyphs()[usize(1)].position.x, 14.);
+    EXPECT_EQ(layout.logical_bounds().width, 27.);
+    EXPECT_EQ(layout.caret(2).unwrap().bounds.x, 14.);
+    EXPECT_EQ(layout.hit({26., 3.}).unwrap().byte_index, 4u);
+    EXPECT_TRUE(layout.caret(1).is_err());
+    EXPECT_TRUE(layout.fonts()[usize()].rasterize(id, 1.).is_ok());
+    line.source = None();
+    EXPECT_TRUE(service.glyph_line(line).is_err());
+    line.source = Some(source);
+    glyphs[0].byte_end = 3;
+    EXPECT_TRUE(service.glyph_line(line).is_err());
+    glyphs[0].byte_end = 2;
+    glyphs[1].spacing = -20;
+    EXPECT_TRUE(service.glyph_line(line).is_err());
+}
+#if __is_target_os(linux) && !__is_target_environment(android)
+TEST(VectextGlyphLine, SourceWithoutUnicodeMapCanDrawExplicitGlyphs) {
+    auto collection = FontCollection::create({.system_fonts = false}).unwrap();
+    auto bytes = font_data("DejaVuSans.ttf"_str);
+    const auto n = (unsigned(bytes[usize(4)]) << 8) | bytes[usize(5)];
+    auto *tables = bytes.as_mut_slice().as_raw_ptr() + 12;
+    ASSERT_TRUE(bytes.len() >= usize(12 + n * 16));
+    for (unsigned i = 0; i < n; ++i) {
+        auto *tag = tables + i * 16;
+        if (!__builtin_memcmp(tag, "cmap", 4) || !__builtin_memcmp(tag, "post", 4))
+            tag[0] = 'x';
+    }
+    EXPECT_TRUE(collection.register_font(bytes.as_slice()).is_err());
+    auto source =
+        collection.register_font(bytes.as_slice(), 0, {}, FontAccess::GlyphIndices).unwrap();
+    SystemTextService service(collection);
+    GlyphInput glyphs[]{{.byte_end = 1, .glyph = Some(Index(36)), .advance = Some(12.)}};
+    auto layout = service
+                      .glyph_line({.text = "A"_str,
+                                   .glyphs = slice<GlyphInput>::from_array(glyphs),
+                                   .source = Some(source)})
+                      .unwrap();
+    EXPECT_EQ(layout.missing_glyphs(), 0u);
+    EXPECT_TRUE(layout.fonts()[usize()].rasterize(36, 1.).is_ok());
+}
+#endif

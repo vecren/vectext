@@ -67,7 +67,12 @@ auto add_source(Collection &c, TextBuffer<u8> bytes, Index index, String path, b
         return Err(TextError::Font);
     if (bytes.len().to_primitive() > c.limits.font_bytes - c.source_bytes())
         return Err(TextError::Limit);
+#if __is_target_os(linux) && !__is_target_environment(android)
+    auto parsed = platform::parse_source(c.config, rstd::move(bytes), index, path.as_str(),
+                                         access == FontAccess::GlyphIndices);
+#else
     auto parsed = platform::parse_source(c.config, rstd::move(bytes), index, path.as_str());
+#endif
     if (parsed.is_err())
         return Err(parsed.unwrap_err());
     return Ok(retain_source(c, rstd::move(parsed).unwrap(), rstd::move(path), application, metrics,

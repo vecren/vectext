@@ -140,7 +140,21 @@ auto SystemTextService::layout(TextRequest request) -> Result<TextLayout, TextEr
     auto built = build_layout(state, request);
     if (built.is_err())
         return Err(built.unwrap_err());
-    auto result = rstd::move(built).unwrap();
+    return finish(rstd::move(built).unwrap(), state.allocator.clone());
+}
+#if !defined(__wasm32__) || !__is_target_os(unknown)
+auto SystemTextService::glyph_line(GlyphLineRequest request) -> Result<TextLayout, TextError> {
+    if (!collection_)
+        return Err(initialization_error_);
+    auto guard = collection_->impl_->state.lock().unwrap();
+    auto built = build_glyph_line(*guard, request);
+    if (!built)
+        return Err(built.unwrap_err());
+    return finish(built.unwrap(), guard->allocator.clone());
+}
+#endif
+auto SystemTextService::finish(BuiltLayout result, TextAllocator allocator)
+    -> Result<TextLayout, TextError> {
     for (auto &font : result.fonts) {
         auto rasterizer = Box<Rasterizer>::make(font.clone());
 #if defined(__wasm32__) && __is_target_os(unknown)
@@ -152,8 +166,8 @@ auto SystemTextService::layout(TextRequest request) -> Result<TextLayout, TextEr
             FontInstance(font->id, rstd::move(name),
                          Box<FontRasterizer>::from_raw(
                              rstd::move(rasterizer).into_raw().template cast<FontRasterizer>()),
-                         state.allocator.clone()));
+                         allocator.clone()));
     }
-    return TextLayout::from_boundaries(rstd::move(result.data), state.allocator.clone());
+    return TextLayout::from_boundaries(rstd::move(result.data), rstd::move(allocator));
 }
 } // namespace vectext

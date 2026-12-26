@@ -269,6 +269,114 @@ auto prepare_text(TextRequest request, TextLimits limits, const TextAllocator &a
     }
     return Ok(PreparedText{rstd::move(normalized), rstd::move(chars), rstd::move(boundaries)});
 }
+auto new_layout(const TextAllocator &allocator, TextBoundaries boundaries, Queries *&query)
+    -> BuiltLayout {
+    auto queries = Box<Queries>::make(allocator);
+    query = queries.as_mut_ptr().as_raw_ptr();
+    return BuiltLayout{
+        TextLayoutData{.fonts = TextBuffer<FontInstance>(allocator.clone()),
+                       .glyphs = TextBuffer<TextGlyph>(allocator.clone()),
+                       .lines = TextBuffer<TextLine>(allocator.clone()),
+                       .queries = Box<TextQueries>::from_raw(
+                           rstd::move(queries).into_raw().template cast<TextQueries>()),
+                       .runs = TextBuffer<TextRun>(allocator.clone()),
+                       .boundaries = rstd::move(boundaries),
+                       .inline_boxes = TextBuffer<TextInlineBox>(allocator.clone())},
+        TextBuffer<Arc<Font>>(allocator.clone())};
+}
+#if !defined(__wasm32__) || !__is_target_os(unknown)
+auto build_glyph_line(Collection &collection, GlyphLineRequest line)
+    -> Result<BuiltLayout, TextError> {
+    TextRequest request{.text = line.text,
+                        .family = line.family,
+                        .size = line.size,
+                        .bold = line.bold,
+                        .italic = line.italic,
+                        .source = line.source};
+    rstd_try(validate(request, collection.limits));
+    if (line.glyphs.len() > usize(collection.limits.glyphs))
+        return Err(TextError::Limit);
+    const auto &allocator = collection.allocator;
+    auto boundaries = rstd_try(TextBoundaries::create(line.text, allocator.clone()));
+    auto fonts = rstd_try(resolver(collection, request));
+    Queries *query;
+    auto result = new_layout(allocator, rstd::move(boundaries), query);
+    auto &data = result.data;
+    data.revision = collection.counters.revision;
+    data.font_size = Some(Scalar(line.size));
+    data.primary_widths = fonts.primary->widths;
+    data.hinting = GlyphHinting::None;
+    auto metrics = fonts.primary->extents;
+    Index start{};
+    Scalar pen{};
+    query->stops.push({0, 0});
+    for (const auto &input : line.glyphs) {
+        if (input.byte_end <= start || usize(input.byte_end) > line.text->len() ||
+            !line.text->is_char_boundary(usize(input.byte_end)) || !finite(input.spacing) ||
+            (input.glyph && !line.source) || input.codepoint > 0x10ffff ||
+            (input.codepoint >= 0xd800 && input.codepoint <= 0xdfff))
+            return Err(TextError::InvalidValue);
+        auto select = [&]() -> Result<ResolvedGlyph, TextError> {
+            if (!input.glyph)
+                return fonts.resolve(collection, input.codepoint);
+            auto measured = rstd_try(fonts.primary->layout_metrics(*input.glyph, request));
+            return Ok(
+                ResolvedGlyph{fonts.primary.clone(), *input.glyph, *input.glyph == 0, measured});
+        };
+        auto resolved = rstd_try(select());
+        Index slot{};
+        while (usize(slot) < result.fonts.len() &&
+               result.fonts[usize(slot)]->id != resolved.font->id)
+            ++slot;
+        if (usize(slot) == result.fonts.len())
+            result.fonts.push(resolved.font.clone());
+        metrics.ascent = rstd::cmp::max(metrics.ascent, resolved.font->extents.ascent);
+        metrics.descent = rstd::cmp::max(metrics.descent, resolved.font->extents.descent);
+        auto delta = (input.advance ? *input.advance : resolved.metrics.advance) + input.spacing;
+        if (!finite(delta) || delta < 0 || !resolved.metrics.ink.valid())
+            return Err(TextError::InvalidValue);
+        auto ink = resolved.metrics.ink;
+        ink.x += pen;
+        unite(data.ink, ink);
+        auto next = Index(data.glyphs.len().to_primitive());
+        data.glyphs.push({slot,
+                          resolved.glyph,
+                          start,
+                          input.byte_end,
+                          0,
+                          {pen, 0},
+                          delta,
+                          line.size != 0 && (input.glyph || input.codepoint != 32),
+                          resolved.missing});
+        if (resolved.missing)
+            ++data.missing_glyphs;
+        if (next && data.runs.last().unwrap()->font == slot) {
+            auto &run = *data.runs.last_mut().unwrap();
+            run.byte_end = input.byte_end;
+            ++run.glyph_end;
+        } else
+            data.runs.push({slot, start, input.byte_end, next, next + 1, 0});
+        pen += delta;
+        if (pen > 1048576)
+            return Err(TextError::Limit);
+        start = input.byte_end;
+        query->stops.push({start, pen});
+    }
+    if (usize(start) != line.text->len())
+        return Err(TextError::InvalidValue);
+    data.baseline = metrics.ascent;
+    for (auto &glyph : data.glyphs)
+        glyph.position.y = data.baseline;
+    data.ink.y += data.baseline;
+    data.logical = {0, 0, pen, metrics.ascent + metrics.descent};
+    data.lines.push({0, start, 0, Index(line.glyphs.len().to_primitive()), data.logical, data.ink,
+                     data.baseline, metrics.ascent, metrics.descent});
+    query->lines.push(
+        {data.logical, 0, Index(query->stops.len().to_primitive()), data.logical.height});
+    ++collection.counters.layouts;
+    return Ok(rstd::move(result));
+}
+#endif
 auto build_prepared(Collection &collection, TextRequest request, const PreparedText &text)
     -> Result<BuiltLayout, TextError> {
     request.text = text.text.as_str();
@@ -284,18 +392,8 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         return Err(matched.unwrap_err());
     auto fonts = rstd::move(matched).unwrap();
     const auto &allocator = collection.allocator;
-    auto queries = Box<Queries>::make(allocator);
-    auto *query = queries.as_mut_ptr().as_raw_ptr();
-    BuiltLayout result{
-        TextLayoutData{.fonts = TextBuffer<FontInstance>(allocator.clone()),
-                       .glyphs = TextBuffer<TextGlyph>(allocator.clone()),
-                       .lines = TextBuffer<TextLine>(allocator.clone()),
-                       .queries = Box<TextQueries>::from_raw(
-                           rstd::move(queries).into_raw().template cast<TextQueries>()),
-                       .runs = TextBuffer<TextRun>(allocator.clone()),
-                       .boundaries = text.boundaries,
-                       .inline_boxes = TextBuffer<TextInlineBox>(allocator.clone())},
-        TextBuffer<Arc<Font>>(allocator.clone())};
+    Queries *query;
+    auto result = new_layout(allocator, text.boundaries, query);
     result.data.inline_objects = request.inline_objects;
     result.data.font_spans = request.font_spans;
     result.data.character_spacing = request.character_spacing;

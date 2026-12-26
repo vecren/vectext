@@ -76,7 +76,7 @@ struct SourceData {
     Index index{};
     String name, family;
     Pattern pattern;
-    bool variable{};
+    bool variable{}, allow_unmapped{};
 
     auto bytes() const -> slice<u8> { return file ? (*file)->bytes() : owned.as_slice(); }
     auto allocator() const -> const TextAllocator & {
@@ -105,8 +105,8 @@ auto make_config(bool system, ref<str> path_text) -> Result<Config, TextError> {
 auto parse_source(SourceData source, ref<str> path) -> Result<SourceData, TextError> {
     freetype::Library library;
     ft::Face face;
-    auto opened =
-        freetype::open_face(library, face, source.bytes(), source.index, source.allocator());
+    auto opened = freetype::open_face(library, face, source.bytes(), source.index,
+                                      source.allocator(), source.allow_unmapped);
     if (opened.is_err())
         return Err(opened.unwrap_err());
     if (face->family_name)
@@ -127,9 +127,11 @@ auto parse_source(SourceData source, ref<str> path) -> Result<SourceData, TextEr
     source.pattern = rstd::move(pattern);
     return Ok(rstd::move(source));
 }
-auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str> path)
-    -> Result<SourceData, TextError> {
-    return parse_source(SourceData{.owned = rstd::move(bytes), .index = index}, path);
+auto parse_source(Config &, TextBuffer<u8> bytes, Index index, ref<str> path,
+                  bool allow_unmapped = false) -> Result<SourceData, TextError> {
+    return parse_source(
+        SourceData{.owned = rstd::move(bytes), .index = index, .allow_unmapped = allow_unmapped},
+        path);
 }
 auto parse_file_source(Arc<FontFile> file, Index index) -> Result<SourceData, TextError> {
     auto path = file->path.as_str();
@@ -152,6 +154,6 @@ auto source_axes(const SourceData &source) -> Result<Vec<FontAxis>, TextError> {
 auto initialize(Face &face, const SourceData &source, Scalar size, TextLimits limits,
                 slice<FontVariation> variations) -> Result<empty, TextError> {
     return face.initialize(source.bytes(), source.index, size, limits, variations,
-                           source.allocator());
+                           source.allocator(), source.allow_unmapped);
 }
 } // namespace vectext::fontconfig

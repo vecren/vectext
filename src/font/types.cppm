@@ -4,8 +4,11 @@ import :types;
 using namespace rstd::prelude;
 using namespace rstd::literals;
 
+namespace vectext {
+struct BuiltLayout;
+}
 export namespace vectext {
-enum class FontAccess { Collection, SourceOnly };
+enum class FontAccess { Collection, SourceOnly, GlyphIndices };
 struct TextLimits {
     Index text_bytes{1048576}, glyphs{1048576}, fallback_attempts{128}, font_instances{1024};
     Index bitmap_extent{8192};
@@ -45,7 +48,24 @@ class FontCollection {
     auto stats() const -> FontStats;
     auto revision() const -> Serial;
 };
+#if !defined(__wasm32__) || !__is_target_os(unknown)
+// Byte ends partition UTF-8 text. An explicit glyph addresses the selected font source.
+struct GlyphInput {
+    Index byte_end{}, codepoint{};
+    Option<Index> glyph;
+    Option<Scalar> advance;
+    Scalar spacing{};
+};
+struct GlyphLineRequest {
+    ref<str> text{""_str}, family{"sans"_str};
+    slice<GlyphInput> glyphs;
+    Scalar size{16};
+    Option<FontSource> source;
+    bool bold{}, italic{};
+};
+#endif
 class SystemTextService final : public TextService {
+    auto finish(BuiltLayout, TextAllocator) -> Result<TextLayout, TextError>;
     Option<FontCollection> collection_;
     TextError initialization_error_{TextError::Font};
 
@@ -55,6 +75,9 @@ class SystemTextService final : public TextService {
     explicit SystemTextService(FontCollection collection);
     ~SystemTextService();
     auto layout(TextRequest request) -> Result<TextLayout, TextError> override;
+#if !defined(__wasm32__) || !__is_target_os(unknown)
+    auto glyph_line(GlyphLineRequest request) -> Result<TextLayout, TextError>;
+#endif
     auto collection() const -> Result<FontCollection, TextError> {
         if (collection_.is_none())
             return Err(initialization_error_);

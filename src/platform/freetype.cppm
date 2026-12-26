@@ -117,13 +117,14 @@ struct VariationDescription {
 };
 
 auto open_face(Library &library, ft::Face &face, slice<u8> bytes, Index index,
-               const TextAllocator &allocator) -> Result<empty, TextError> {
+               const TextAllocator &allocator, bool allow_unmapped = false)
+    -> Result<empty, TextError> {
     if (!library.initialize(allocator) ||
         ft::FT_New_Memory_Face(library.get(),
                                reinterpret_cast<const unsigned char *>(bytes.as_raw_ptr()),
                                bytes.len().to_primitive(), index, face.put()) ||
         (!ft::is_scalable(face.get()) && !(ft::has_color(face.get()) && face->num_fixed_sizes)) ||
-        ft::FT_Select_Charmap(face.get(), ft::FT_ENCODING_UNICODE))
+        (ft::FT_Select_Charmap(face.get(), ft::FT_ENCODING_UNICODE) && !allow_unmapped))
         return Err(TextError::Font);
     return Ok(empty{});
 }
@@ -278,11 +279,11 @@ struct Face {
     rstd::collections::HashTable<ColorGlyph> color_glyphs;
     bool color_capable{}, scalable{};
     auto initialize(slice<u8> bytes, Index index, Scalar pixel_size, TextLimits budget,
-                    slice<FontVariation> variations, const TextAllocator &allocator)
-        -> Result<empty, TextError> {
+                    slice<FontVariation> variations, const TextAllocator &allocator,
+                    bool allow_unmapped = false) -> Result<empty, TextError> {
         size = pixel_size;
         limits = budget;
-        auto opened = open_face(library, face, bytes, index, allocator);
+        auto opened = open_face(library, face, bytes, index, allocator, allow_unmapped);
         if (opened.is_err())
             return opened;
         color_capable = ft::has_color(face.get());

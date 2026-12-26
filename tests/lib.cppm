@@ -5,11 +5,8 @@ using namespace rstd::literals;
 
 namespace {
 auto data_path(ref<str> name) -> rstd::path::PathBuf {
-    auto source = rstd::path::PathBuf::from(__FILE__ ""_str);
-    auto directory = rstd::path::PathBuf::from(source.as_path().parent().unwrap());
-    auto data = rstd::path::PathBuf::from("data"_str);
+    auto directory = rstd::path::PathBuf::from("data"_str);
     auto file = rstd::path::PathBuf::from(name);
-    directory.push(data.as_path());
     directory.push(file.as_path());
     return directory;
 }

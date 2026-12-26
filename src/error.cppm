@@ -1,7 +1,8 @@
 export module vectext.error;
+import rstd;
 
 export namespace vectext {
-enum class TextError {
+enum class [[pmacro::derive("rstd::Debug", "rstd::Display", "rstd::TryFrom")]] TextError {
     InvalidValue,
     InvalidUtf8,
     InvalidIndex,
@@ -12,3 +13,6 @@ enum class TextError {
     Unsupported
 };
 }
+
+export template <>
+struct rstd::Impl<rstd::error::Error, vectext::TextError> : rstd::ImplBase<vectext::TextError> {};
