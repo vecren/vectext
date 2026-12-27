@@ -21,7 +21,7 @@ auto TextFontSpans::create(ref<str> text, slice<TextFontSpan> spans)
             (!span.family && !span.fallback_families.is_empty()) ||
             (span.bold.is_none() && span.italic.is_none() && span.size.is_none() &&
              span.weight.is_none() && !span.family && !span.source && !span.min_line_height &&
-             !span.character_spacing && span.features.is_empty()) ||
+             !span.character_spacing && span.features.is_empty() && !span.variations) ||
             (span.character_spacing &&
              (!finite(*span.character_spacing) || *span.character_spacing < -1048576 ||
               *span.character_spacing > 1048576)) ||
@@ -30,6 +30,10 @@ auto TextFontSpans::create(ref<str> text, slice<TextFontSpan> spans)
             (span.size && (!finite(*span.size) || (*span.size != 0 && *span.size < 1.0 / 64) ||
                            *span.size > 16384)))
             return Err(TextError::InvalidValue);
+        if (span.variations)
+            for (auto axis : *span.variations)
+                if (!finite(axis.value))
+                    return Err(TextError::InvalidValue);
         if (span.family) {
             auto valid = detail::validate_name(*span.family, usize(4096));
             if (!valid)

@@ -115,6 +115,7 @@ struct FontVariation {
     Scalar value{};
     friend auto operator==(const FontVariation &, const FontVariation &) -> bool = default;
 };
+enum class FontVariationMode { Exact, MatchAxes };
 enum class TextOverflow {
     Clip,
     ThreeDots,
@@ -133,6 +134,8 @@ struct TextFontStyle {
     ref<str> family{"sans"_str};
     Option<FontSource> source{};
     slice<String> fallback_families;
+    slice<FontVariation> variations;
+    FontVariationMode variation_mode{FontVariationMode::Exact};
     auto requested_weight() const -> Option<unsigned> {
         return detail::requested_weight(weight, bold);
     }
@@ -150,6 +153,7 @@ struct TextFontSpan {
     Scalar min_line_height{}; // Applies only to lines containing visible text from this range.
     Option<Scalar> character_spacing{};
     slice<FontFeature> features;
+    Option<slice<FontVariation>> variations;
 
     auto apply(TextFontStyle inherited) const -> TextFontStyle {
         if (weight || bold.is_some()) {
@@ -164,8 +168,13 @@ struct TextFontSpan {
             inherited.family = *family;
             inherited.fallback_families = fallback_families;
         }
-        if (family || source)
+        if (family || source) {
+            if (inherited.source != source && inherited.variation_mode == FontVariationMode::Exact)
+                inherited.variations = {};
             inherited.source = source;
+        }
+        if (variations)
+            inherited.variations = *variations;
         return inherited;
     }
     auto operator==(const TextFontSpan &) const -> bool = default;
@@ -180,6 +189,7 @@ class TextFontSpans {
         String text;
         Vec<Family> families;
         Vec<Vec<FontFeature>> features;
+        Vec<Vec<FontVariation>> variations;
         Vec<TextFontSpan> spans;
         Data(ref<str> text, Vec<TextFontSpan> spans)
             : text(String::make(text)), spans(rstd::move(spans)) {
@@ -192,6 +202,10 @@ class TextFontSpans {
                 if (!span.features.is_empty()) {
                     features.push(Vec<FontFeature>::from(span.features));
                     span.features = features[features.len() - usize(1)].as_slice();
+                }
+                if (span.variations) {
+                    variations.push(Vec<FontVariation>::from(*span.variations));
+                    span.variations = Some(variations[variations.len() - usize(1)].as_slice());
                 }
                 if (!span.family)
                     continue;
@@ -435,8 +449,9 @@ struct TextRequest {
     TextLineBreaks line_breaks;
     TextLineMetrics line_metrics{TextLineMetrics::AllFonts};
     TextLineAdvance line_advance{TextLineAdvance::LineBox};
-    // Design coordinates apply to the explicitly selected font source.
+    // Exact coordinates require an explicit source. MatchAxes clamps per face during fallback.
     slice<FontVariation> variations;
+    FontVariationMode variation_mode{FontVariationMode::Exact};
     // FixedHeight fixes the advance. ExactHeight also fixes the logical box, allowing negative
     // leading.
     Option<Scalar> line_height;
@@ -463,7 +478,8 @@ struct TextRequest {
     }
     auto resolved_weight() const -> unsigned { return requested_weight().unwrap_or(400u); }
     auto font_style() const -> TextFontStyle {
-        return {bold, italic, {}, weight, family, source, fallback_families};
+        return {bold,       italic,        {}, weight, family, source, fallback_families,
+                variations, variation_mode};
     }
 
     void resolve_font_sources(auto lookup) {

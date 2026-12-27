@@ -53,7 +53,7 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
 }
 
 auto candidate_font(Collection &c, Candidate &candidate, Scalar size, Option<unsigned> weight,
-                    slice<FontVariation> variations) -> Result<Arc<Font>, TextError> {
+                    DesignCoordinates variations) -> Result<Arc<Font>, TextError> {
     if (candidate.font.is_some())
         return Ok(candidate.font->clone());
     Option<Arc<Source>> source;
@@ -116,7 +116,8 @@ auto fallback_candidate(Collection &c, Vec<Candidate> &choices, TextRequest requ
         if (android::same_pattern(entry.pattern, *matched))
             return Ok(Option<Candidate>{});
     Candidate candidate{rstd::move(matched).unwrap(), {}, {}};
-    auto loaded = candidate_font(c, candidate, request.size, request.requested_weight());
+    auto loaded = candidate_font(c, candidate, request.size, request.requested_weight(),
+                                 DesignCoordinates::fallback(request));
     if (loaded.is_err()) {
         if (loaded.unwrap_err() == TextError::Unsupported)
             return Ok(Option<Candidate>{});

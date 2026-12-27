@@ -72,7 +72,7 @@ auto candidates(Collection &c, TextRequest request) -> Result<Vec<Candidate>, Te
     return Ok(rstd::move(output));
 }
 auto candidate_font(Collection &c, Candidate &candidate, Scalar size, Option<unsigned> weight = {},
-                    slice<FontVariation> variations = {}) -> Result<Arc<Font>, TextError> {
+                    DesignCoordinates variations = {}) -> Result<Arc<Font>, TextError> {
     if (candidate.font.is_some())
         return Ok(candidate.font->clone());
     Option<Arc<Source>> source;

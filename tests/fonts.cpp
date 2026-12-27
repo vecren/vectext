@@ -230,6 +230,39 @@ TEST(VectextFonts, WeightAxisAndExplicitVariations) {
     EXPECT_EQ(service.layout(request).unwrap_err(), TextError::InvalidValue);
 }
 
+TEST(VectextFonts, MatchAxesAcrossSpansAndFallback) {
+    auto collection = FontCollection::create({.system_fonts = false}).unwrap();
+    auto bytes = font_data("Weight.ttf"_str);
+    collection.add_font(bytes.as_slice()).unwrap();
+    auto cjk = font_data("NotoSansCJK-subset.ttf"_str);
+    auto source = collection.register_font(cjk.as_slice()).unwrap();
+    SystemTextService service(collection);
+    const auto width = font_axis_tag('w', 'd', 't', 'h');
+    FontVariation axes[]{{width, 125}, {font_axis_tag('R', 'O', 'N', 'D'), 0}};
+    FontVariation wide[]{{width, 9999}};
+    TextRequest request{.text = "AAAA"_str,
+                        .family = "Vectext Test Weight"_str,
+                        .size = 100,
+                        .variations = slice<FontVariation>::from_array(axes),
+                        .variation_mode = FontVariationMode::MatchAxes};
+    TextFontSpan spans[]{
+        {.range = {1, 2}, .variations = Some(slice<FontVariation>{})},
+        {.range = {2, 3}, .variations = Some(slice<FontVariation>::from_array(wide))}};
+    request.font_spans =
+        TextFontSpans::create(request.text, slice<TextFontSpan>::from_array(spans)).unwrap();
+    wide[0].value = 0;
+    for (bool fallback : {false, true}) {
+        if (fallback)
+            request.source = Some(source);
+        auto layout = service.layout(request).unwrap();
+        auto glyphs = layout.glyphs();
+        ASSERT_EQ(glyphs.len(), usize(4));
+        EXPECT_GT(glyphs[usize()].advance, glyphs[usize(1)].advance);
+        EXPECT_GE(glyphs[usize(2)].advance, glyphs[usize()].advance);
+        EXPECT_EQ(glyphs[usize()].font, glyphs[usize(3)].font);
+    }
+}
+
 TEST(VectextFonts, WeightVariantsInOneRunAndFallback) {
     auto collection = FontCollection::create({.system_fonts = false}).unwrap();
     auto bytes = font_data("Weight.ttf"_str);

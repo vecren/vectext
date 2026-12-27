@@ -18,6 +18,16 @@ namespace vectext {
 using rstd::sync::Arc;
 using rstd::sync::Weak;
 inline constexpr auto weight_axis_tag = font_axis_tag('w', 'g', 'h', 't');
+struct DesignCoordinates {
+    slice<FontVariation> values;
+    FontVariationMode mode{FontVariationMode::Exact};
+
+    static auto fallback(const TextRequest &request) -> DesignCoordinates {
+        if (request.variation_mode == FontVariationMode::MatchAxes)
+            return {request.variations, request.variation_mode};
+        return {};
+    }
+};
 auto axis_weight(FontAxis axis, unsigned weight) -> Scalar {
     return rstd::cmp::max(axis.minimum, rstd::cmp::min(axis.maximum, Scalar(weight)));
 }
@@ -63,8 +73,10 @@ struct Source {
         Vec<FontVariation> variations;
         bool embolden{};
     };
-    auto coordinates(slice<FontVariation> requested, Option<unsigned> weight) const
+    auto coordinates(DesignCoordinates settings, Option<unsigned> weight) const
         -> Result<Coordinates, TextError> {
+        const auto requested = settings.values;
+        const bool exact = settings.mode == FontVariationMode::Exact;
         Coordinates result;
         if (requested.is_empty() && !weight)
             return Ok(rstd::move(result));
@@ -72,12 +84,12 @@ struct Source {
         slice<FontAxis> available{};
         if (described.is_err()) {
             auto error = described.unwrap_err();
-            if (!requested.is_empty() || error != TextError::Unsupported)
+            if ((exact && !requested.is_empty()) || error != TextError::Unsupported)
                 return Err(error);
         } else {
             available = described.unwrap();
         }
-        if (requested.len() > available.len())
+        if (exact && requested.len() > available.len())
             return Err(TextError::InvalidValue);
         usize matched{};
         bool has_weight{};
@@ -92,17 +104,19 @@ struct Source {
             for (auto coordinate : requested) {
                 if (coordinate.tag != axis.tag)
                     continue;
-                if (found || !finite(coordinate.value) || coordinate.value < axis.minimum ||
-                    coordinate.value > axis.maximum)
+                if (!finite(coordinate.value) ||
+                    (exact &&
+                     (found || coordinate.value < axis.minimum || coordinate.value > axis.maximum)))
                     return Err(TextError::InvalidValue);
                 found = true;
                 ++matched;
-                value = coordinate.value;
+                value =
+                    rstd::cmp::max(axis.minimum, rstd::cmp::min(axis.maximum, coordinate.value));
             }
             if (value != axis.default_value)
                 result.variations.push({axis.tag, value});
         }
-        if (matched != requested.len())
+        if (exact && matched != requested.len())
             return Err(TextError::InvalidValue);
         constexpr unsigned bold_threshold = 600;
         result.embolden = !has_weight && weight && *weight >= bold_threshold &&
@@ -473,7 +487,7 @@ struct Collection {
         return None();
     }
     auto font(Arc<Source> source, Scalar size, Option<unsigned> weight = {},
-              slice<FontVariation> requested = {}, GlyphRasterOptions raster_defaults = {})
+              DesignCoordinates requested = {}, GlyphRasterOptions raster_defaults = {})
         -> Result<Arc<Font>, TextError> {
         auto normalized = source->coordinates(requested, weight);
         if (normalized.is_err())

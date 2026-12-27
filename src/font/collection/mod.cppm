@@ -39,8 +39,9 @@ struct FontResolver {
     TextRequest request;
     auto probe(Collection &collection, Candidate &candidate, Index cp)
         -> Result<Option<ResolvedGlyph>, TextError> {
-        auto font = rstd_try(
-            candidate_font(collection, candidate, request.size, request.requested_weight()));
+        auto font =
+            rstd_try(candidate_font(collection, candidate, request.size, request.requested_weight(),
+                                    DesignCoordinates::fallback(request)));
         auto glyph = font->glyph(cp);
         if (!glyph)
             return Ok(None());
@@ -95,13 +96,17 @@ struct FontResolver {
     }
 };
 auto resolver(Collection &collection, TextRequest request) -> Result<FontResolver, TextError> {
-    if (!request.variations.is_empty() &&
+    if (request.variation_mode == FontVariationMode::Exact && !request.variations.is_empty() &&
         (request.source.is_none() || collection.registered(*request.source).is_none()))
         return Err(TextError::InvalidValue);
+    for (auto axis : request.variations)
+        if (!finite(axis.value))
+            return Err(TextError::InvalidValue);
     auto choices = rstd_try(candidates(collection, request));
     auto *first = rstd_try(primary_candidate(collection, choices));
-    auto primary = rstd_try(candidate_font(collection, *first, request.size,
-                                           request.requested_weight(), request.variations));
+    auto primary =
+        rstd_try(candidate_font(collection, *first, request.size, request.requested_weight(),
+                                {request.variations, request.variation_mode}));
     return Ok(FontResolver{rstd::move(choices), rstd::move(primary), request});
 }
 } // namespace vectext

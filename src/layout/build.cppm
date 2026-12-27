@@ -417,6 +417,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         ref<str> family;
         Option<FontSource> source;
         slice<String> fallbacks;
+        slice<FontVariation> variations;
         auto operator<(const VariantKey &other) const -> bool {
             if (size != other.size)
                 return size < other.size;
@@ -431,6 +432,14 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
             for (usize i{}; i < fallbacks.len(); ++i)
                 if (fallbacks[i] != other.fallbacks[i])
                     return fallbacks[i].as_str() < other.fallbacks[i].as_str();
+            if (variations.len() != other.variations.len())
+                return variations.len() < other.variations.len();
+            for (usize i{}; i < variations.len(); ++i) {
+                if (variations[i].tag != other.variations[i].tag)
+                    return variations[i].tag < other.variations[i].tag;
+                if (variations[i].value != other.variations[i].value)
+                    return variations[i].value < other.variations[i].value;
+            }
             if (!source || !other.source)
                 return !source && other.source.is_some();
             if (source->collection != other.source->collection)
@@ -443,10 +452,12 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         const auto weight = style.requested_weight();
         if (size == request.size && weight == request.requested_weight() &&
             style.italic == request.italic && style.family == request.family &&
-            style.source == request.source && style.fallback_families == request.fallback_families)
+            style.source == request.source &&
+            style.fallback_families == request.fallback_families &&
+            style.variations == request.variations)
             return Ok(&fonts);
-        const VariantKey key{size,         weight ? *weight : 0u, style.italic,
-                             style.family, style.source,          style.fallback_families};
+        const VariantKey key{size,         weight ? *weight : 0u,   style.italic,    style.family,
+                             style.source, style.fallback_families, style.variations};
         if (auto cached = variants.get_mut(key))
             return Ok(&**cached);
         auto variant = request;
@@ -457,8 +468,7 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
         variant.family = style.family;
         variant.fallback_families = style.fallback_families;
         variant.source = style.source;
-        if (variant.source != request.source)
-            variant.variations = {};
+        variant.variations = style.variations;
         auto matched = rstd_try(resolver(collection, variant));
         variants.insert(key, rstd::move(matched));
         return Ok(&*variants.get_mut(key).unwrap());

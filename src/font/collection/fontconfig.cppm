@@ -68,7 +68,7 @@ auto primary_pattern(Collection &c, const FontconfigMatch &match) -> fc::FcPatte
 }
 
 auto load_candidate_font(Collection &c, Candidate &candidate, Scalar size, Option<unsigned> weight,
-                         slice<FontVariation> variations) -> Result<empty, TextError>;
+                         DesignCoordinates variations) -> Result<empty, TextError>;
 
 struct FontconfigCandidates {
     struct Cached {
@@ -80,6 +80,7 @@ struct FontconfigCandidates {
     Vec<Cached> cached;
     Option<Candidate> selected_primary;
     int explicit_index{-1};
+    DesignCoordinates coordinates;
 
     auto make_candidate(fc::FcPattern *pattern, Option<Arc<Source>> source,
                         bool prepared = false) const -> Result<Candidate, TextError> {
@@ -106,7 +107,7 @@ struct FontconfigCandidates {
             source = Some(c.sources[usize(app)].clone());
         }
         auto candidate = rstd_try(make_candidate(pattern, rstd::move(source), prepared));
-        auto loaded = load_candidate_font(c, candidate, match->size, match->weight, {});
+        auto loaded = load_candidate_font(c, candidate, match->size, match->weight, coordinates);
         if (loaded.is_err()) {
             const auto error = loaded.unwrap_err();
             if (error == TextError::Limit) {
@@ -359,7 +360,8 @@ auto candidates(Collection &c, TextRequest request) -> Result<FontconfigCandidat
     auto matched = fontconfig_match(c, request);
     if (matched.is_err())
         return Err(matched.unwrap_err());
-    FontconfigCandidates output{.match = matched.unwrap()};
+    FontconfigCandidates output{.match = matched.unwrap(),
+                                .coordinates = DesignCoordinates::fallback(request)};
     if (request.source.is_some()) {
         if (request.source->collection != c.id)
             return Err(TextError::InvalidValue);
@@ -456,7 +458,7 @@ auto load_file_source(Collection &c, ref<str> path, Index index) -> Result<Arc<S
 }
 
 auto load_candidate_font(Collection &c, Candidate &candidate, Scalar size, Option<unsigned> weight,
-                         slice<FontVariation> variations) -> Result<empty, TextError> {
+                         DesignCoordinates variations) -> Result<empty, TextError> {
     Option<Arc<Source>> source;
     if (candidate.source.is_some())
         source = Some(candidate.source->clone());
@@ -488,7 +490,7 @@ auto load_candidate_font(Collection &c, Candidate &candidate, Scalar size, Optio
 }
 
 auto candidate_font(Collection &c, Candidate &candidate, Scalar size, Option<unsigned> weight = {},
-                    slice<FontVariation> variations = {}) -> Result<Arc<Font>, TextError> {
+                    DesignCoordinates variations = {}) -> Result<Arc<Font>, TextError> {
     if (!candidate.font)
         rstd_try(load_candidate_font(c, candidate, size, weight, variations));
     return Ok(candidate.font->clone());
