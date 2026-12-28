@@ -739,6 +739,8 @@ struct TextLine {
     Rect logical, ink;
     Scalar baseline{};
     Scalar ascent{}, descent{};
+    // Font extents exclude inline objects and extra leading.
+    Scalar font_ascent{}, font_descent{};
 };
 struct TextRun {
     Index font{}, byte_start{}, byte_end{}, glyph_start{}, glyph_end{}, line{};
@@ -750,6 +752,7 @@ struct TextHit {
 };
 struct TextCaret {
     Rect bounds;
+    Index line{~Index{}};
 };
 struct TextRangeBox {
     Index line{};

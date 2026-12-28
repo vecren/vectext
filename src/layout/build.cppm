@@ -370,7 +370,8 @@ auto build_glyph_line(Collection &collection, GlyphLineRequest line)
     data.ink.y += data.baseline;
     data.logical = {0, 0, pen, metrics.ascent + metrics.descent};
     data.lines.push({0, start, 0, Index(line.glyphs.len().to_primitive()), data.logical, data.ink,
-                     data.baseline, metrics.ascent, metrics.descent});
+                     data.baseline, metrics.ascent, metrics.descent, metrics.ascent,
+                     metrics.descent});
     query->lines.push(
         {data.logical, 0, Index(query->stops.len().to_primitive()), data.logical.height});
     ++collection.counters.layouts;
@@ -865,6 +866,8 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
             descent = rstd::cmp::max(descent, metrics.descent);
             height = rstd::cmp::max(height, metrics.height);
         }
+        const auto font_ascent = ascent;
+        const auto font_descent = descent;
         const bool object_expands = object_ascent > ascent || object_descent > descent;
         ascent = rstd::cmp::max(ascent, object_ascent);
         descent = rstd::cmp::max(descent, object_descent);
@@ -912,7 +915,9 @@ auto build_prepared(Collection &collection, TextRequest request, const PreparedT
                       .logical = {x, y, width, height},
                       .baseline = y + ascent + top_leading,
                       .ascent = ascent,
-                      .descent = descent};
+                      .descent = descent,
+                      .font_ascent = font_ascent,
+                      .font_descent = font_descent};
         auto stop_start = static_cast<Index>(query->stops.len().to_primitive());
         query->stops.push(Stop{byte_start, x});
         Scalar position{};

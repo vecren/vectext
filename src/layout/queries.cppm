@@ -87,7 +87,8 @@ struct Queries final : TextQueries {
                 end = mid;
         }
         const auto &line = lines[begin];
-        return Ok(TextCaret{{stops[low].x, line.bounds.y, 0, line.bounds.height}});
+        return Ok(TextCaret{{stops[low].x, line.bounds.y, 0, line.bounds.height},
+                            static_cast<Index>(begin.to_primitive())});
     }
 };
 } // namespace vectext

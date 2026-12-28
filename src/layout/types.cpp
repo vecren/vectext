@@ -187,9 +187,11 @@ auto TextLayout::from_boundaries(TextLayoutData data, TextAllocator allocator)
     for (const auto &line : data.lines) {
         if (!line.logical.valid() || !line.ink.valid() || !finite(line.baseline) ||
             !finite(line.ascent) || !finite(line.descent) || line.ascent < 0 || line.descent < 0 ||
-            !finite(line.baseline - line.ascent) || !finite(line.baseline + line.descent) ||
-            line.byte_start > line.byte_end || line.byte_end > bytes ||
-            !text->is_char_boundary(usize(line.byte_start)) ||
+            !finite(line.font_ascent) || !finite(line.font_descent) || line.font_ascent < 0 ||
+            line.font_ascent > line.ascent || line.font_descent < 0 ||
+            line.font_descent > line.descent || !finite(line.baseline - line.ascent) ||
+            !finite(line.baseline + line.descent) || line.byte_start > line.byte_end ||
+            line.byte_end > bytes || !text->is_char_boundary(usize(line.byte_start)) ||
             !text->is_char_boundary(usize(line.byte_end)) || line.glyph_start != next_glyph ||
             line.glyph_start > line.glyph_end || usize(line.glyph_end) > data.glyphs.len())
             return Err(TextError::InvalidValue);
