@@ -609,10 +609,22 @@ struct CanvasGlyph {
     ref<str> font, text;
 };
 #endif
+struct MathGlyph {
+    Index glyph;
+    Scalar advance;
+    Rect ink;
+};
+struct MathMetrics {
+    Scalar axis, rule, numerator_gap, denominator_gap, numerator_shift, denominator_shift;
+    Scalar script_scale, scriptscript_scale, superscript_shift, subscript_shift, script_gap;
+    Scalar radical_gap, radical_rule, operator_height;
+};
 struct FontRasterizer {
     virtual ~FontRasterizer() = default;
     // The resolved family of the face, or empty if the backend cannot identify it.
     virtual auto family() const -> ref<str> { return ""_str; }
+    virtual auto vertical_math_variant(Index, Scalar) const -> Option<MathGlyph> { return None(); }
+    virtual auto math_metrics(bool) const -> Option<MathMetrics> { return None(); }
 #if defined(__wasm32__) && __is_target_os(unknown)
     virtual auto canvas_glyph(Index) const -> Option<CanvasGlyph> { return None(); }
 #endif
@@ -688,6 +700,12 @@ class FontInstance {
     auto id() const -> Serial { return data_->id; }
     auto name() const -> ref<str> { return data_->name.as_str(); }
     auto family() const -> ref<str> { return data_->rasterizer->family(); }
+    auto vertical_math_variant(Index glyph, Scalar height) const -> Option<MathGlyph> {
+        return data_->rasterizer->vertical_math_variant(glyph, height);
+    }
+    auto math_metrics(bool display) const -> Option<MathMetrics> {
+        return data_->rasterizer->math_metrics(display);
+    }
 #if defined(__wasm32__) && __is_target_os(unknown)
     auto canvas_glyph(Index glyph) const -> Option<CanvasGlyph> {
         return data_->rasterizer->canvas_glyph(glyph);

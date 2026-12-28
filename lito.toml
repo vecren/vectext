@@ -8,7 +8,13 @@ license = "MIT OR Apache-2.0"
 name = "vectext"
 module = "vectext"
 archive = "vectext"
-when = [{ condition = 'target.os == "android"', source-groups = ["android"] }]
+when = [
+  { condition = 'target.os == "android"', source-groups = ["android"] },
+  { condition = 'feature.math', source-groups = ["math"] },
+]
+
+[source-groups.math]
+sources = ["src/math/layout.cpp"]
 
 [source-groups.android]
 sources = ["src/layout/android_shaping.cpp", "src/platform/android_font.cpp"]
@@ -17,6 +23,9 @@ sources = ["src/layout/android_shaping.cpp", "src/platform/android_font.cpp"]
 exceptions = false
 rtti = false
 
+[features.math]
+default = false
+
 [features.vendored]
 default = false
 
@@ -24,6 +33,7 @@ default = false
 wasmto = { version = "0.1.0", condition = 'target.triple == "wasm32-unknown-unknown"' }
 wasmto-plugin = { version = "0.1.0", condition = 'target.triple == "wasm32-unknown-unknown"' }
 harfbuzz = { version = "15.0.0", condition = 'target.triple != "wasm32-unknown-unknown" && target.os != "android" && (feature.vendored || target.os == "macos" || target.os == "windows")' }
+lilatexto = { version = "0.1.0", pub = true, condition = "feature.math" }
 liunicode = { version = "0.1.0" }
 rstd-macro = "0.1.23"
 rstd-std = { version = "0.1.23", pub = true }

@@ -2,7 +2,8 @@
 name = "vectext-tests"
 
 [dependencies]
-vectext = { path = ".." }
+vectext = { path = "..", features = ["math"] }
+lilatexto = { version = "0.1.0" }
 rstd-test = { version = "0.1.5" }
 rstd-nostd = { version = "0.1.5", usage = "link" }
 
@@ -14,3 +15,8 @@ link-stdlib = false
 [[test.attach]]
 package = "vectext"
 sources = ["internal.cpp"]
+
+[[test]]
+name = "vectext-math"
+sources = ["main.cpp", "math.cpp"]
+link-stdlib = false
